@@ -1,0 +1,612 @@
+//! The box model: nodes, dimensions and glue setting.
+//!
+//! hpack (tex.web:12912) and vpackage (tex.web:13161) are the reference.  A
+//! box is a list of nodes, three dimensions and a glue setting; packing walks
+//! the list once to find the natural size and the four stretch and shrink
+//! totals, then stores the excess as a ratio that the renderer applies to each
+//! glue.  The glue nodes keep their natural widths, exactly as TeX stores them.
+//!
+//! Nothing here knows about modes, primitives or fonts.  A glyph arrives with
+//! its metrics already resolved, because the scene needs resolved metrics too,
+//! and packing then never reaches back into a font table.
+//!
+//! Dimensions are scaled points in an [i32], accumulated in [i64] and clamped
+//! to [MAX_DIMEN] on the way out, so a pathological list cannot wrap around.
+//! The ratio is an exact quotient, never a float: every glue in a box is
+//! rounded the same way, which a 16.16 fixed point value cannot promise.
+
+/// A dimension in scaled points: 2^16 per point.
+pub type Scaled = i32;
+
+/// The largest legal dimension, 2^30 - 1 scaled points (tex.web:8495).
+pub const MAX_DIMEN: Scaled = 1_073_741_823;
+
+/// Clamp an accumulated dimension into the legal range.
+pub fn clamp(value: i64) -> Scaled {
+    if value > MAX_DIMEN as i64 {
+        MAX_DIMEN
+    } else if value < -(MAX_DIMEN as i64) {
+        -MAX_DIMEN
+    } else {
+        value as Scaled
+    }
+}
+
+/// The order of infinity of a glue's stretch or shrink.
+///
+/// The derived ordering is TeX's: normal glue gives way first, then fil, then
+/// fill, and filll is the last to move (tex.web:13052).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default)]
+pub enum Order {
+    /// Finite glue.
+    #[default]
+    Normal,
+    /// `plus 1fil`.
+    Fil,
+    /// `plus 1fill`.
+    Fill,
+    /// `plus 1filll`.
+    Filll,
+}
+
+impl Order {
+    /// Every order, weakest first.
+    pub const ALL: [Order; 4] = [Order::Normal, Order::Fil, Order::Fill, Order::Filll];
+
+    /// The index into the four totals.
+    pub const fn index(self) -> usize {
+        self as usize
+    }
+}
+
+/// A glue specification: a width and the amounts it may grow and shrink.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Glue {
+    /// The natural width.
+    pub width: Scaled,
+    /// How far the glue may stretch.
+    pub stretch: Scaled,
+    /// How far the glue may shrink.
+    pub shrink: Scaled,
+    /// The order of the stretch.
+    pub stretch_order: Order,
+    /// The order of the shrink.
+    pub shrink_order: Order,
+}
+
+impl Glue {
+    /// Zero width, no stretch, no shrink.
+    pub const ZERO: Glue = Glue {
+        width: 0,
+        stretch: 0,
+        shrink: 0,
+        stretch_order: Order::Normal,
+        shrink_order: Order::Normal,
+    };
+
+    /// A finite glue of the given width, stretch and shrink.
+    pub const fn new(width: Scaled, stretch: Scaled, shrink: Scaled) -> Glue {
+        Glue {
+            width,
+            stretch,
+            shrink,
+            ..Glue::ZERO
+        }
+    }
+
+    /// The same glue with a different stretch order.
+    pub const fn with_stretch_order(self, order: Order) -> Glue {
+        Glue {
+            stretch_order: order,
+            ..self
+        }
+    }
+
+    /// The same glue with a different shrink order.
+    pub const fn with_shrink_order(self, order: Order) -> Glue {
+        Glue {
+            shrink_order: order,
+            ..self
+        }
+    }
+}
+
+/// The three dimensions of a box or a rule.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Dimensions {
+    /// The horizontal extent, which is also the advance.
+    pub width: Scaled,
+    /// The extent above the baseline.
+    pub height: Scaled,
+    /// The extent below the baseline.
+    pub depth: Scaled,
+}
+
+impl Dimensions {
+    /// Zero width, zero height, zero depth.
+    pub const ZERO: Dimensions = Dimensions {
+        width: 0,
+        height: 0,
+        depth: 0,
+    };
+
+    /// The three dimensions.
+    pub const fn new(width: Scaled, height: Scaled, depth: Scaled) -> Dimensions {
+        Dimensions {
+            width,
+            height,
+            depth,
+        }
+    }
+
+    /// Height plus depth: how tall the box is from its top to its bottom.
+    pub const fn total_height(self) -> Scaled {
+        self.height.saturating_add(self.depth)
+    }
+}
+
+/// What a box's glue setting does.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Sign {
+    /// The glue is used at its natural width.
+    #[default]
+    Normal,
+    /// The glue grows by the ratio times its stretch.
+    Stretching,
+    /// The glue shrinks by the ratio times its shrink.
+    Shrinking,
+}
+
+impl Sign {
+    /// The index of the sign in TeX's glue_sign.
+    pub const fn index(self) -> usize {
+        self as usize
+    }
+}
+
+/// An exact quotient, `num / den`, with `den > 0`.
+///
+/// The quotient is reduced, so two ratios that name the same number compare
+/// equal.  It is never converted to a float; [Ratio::apply] does the rounded
+/// division that TeX's 16.16 glue_set would approximate.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Ratio {
+    num: i64,
+    den: i64,
+}
+
+impl Ratio {
+    /// Zero.
+    pub const ZERO: Ratio = Ratio { num: 0, den: 1 };
+
+    /// One: the glue moves by its full stretch or shrink.
+    pub const ONE: Ratio = Ratio { num: 1, den: 1 };
+
+    /// The quotient `num / den`, reduced.  The denominator must be positive.
+    pub fn new(num: i64, den: i64) -> Ratio {
+        assert!(den > 0, "a ratio's denominator must be positive");
+        if num == 0 {
+            return Ratio::ZERO;
+        }
+        let g = gcd(num.unsigned_abs(), den as u64) as i64;
+        Ratio {
+            num: num / g,
+            den: den / g,
+        }
+    }
+
+    /// The numerator.
+    pub const fn num(self) -> i64 {
+        self.num
+    }
+
+    /// The denominator, always positive.
+    pub const fn den(self) -> i64 {
+        self.den
+    }
+
+    /// `value * num / den`, rounded to the nearest scaled point, halves away
+    /// from zero, and clamped to [MAX_DIMEN].
+    pub fn apply(self, value: Scaled) -> Scaled {
+        if self.num == 0 || value == 0 {
+            return 0;
+        }
+        let n = value as i128 * self.num as i128;
+        let d = self.den as i128;
+        let half = d / 2;
+        let q = if n >= 0 {
+            (n + half) / d
+        } else {
+            -((-n + half) / d)
+        };
+        clamp(q as i64)
+    }
+}
+
+impl Default for Ratio {
+    fn default() -> Ratio {
+        Ratio::ZERO
+    }
+}
+
+fn gcd(a: u64, b: u64) -> u64 {
+    let (mut a, mut b) = (a, b);
+    while b != 0 {
+        let t = a % b;
+        a = b;
+        b = t;
+    }
+    a.max(1)
+}
+
+/// What hpack or vpackage decided to do with the glue of a box.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct GlueSetting {
+    /// Whether the glue is stretched, shrunk or left alone.
+    pub sign: Sign,
+    /// The order of infinity that was chosen.
+    pub order: Order,
+    /// The fraction of the stretch or shrink that is used.
+    pub ratio: Ratio,
+}
+
+impl GlueSetting {
+    /// The setting of a box whose glue is not adjusted.
+    pub const NORMAL: GlueSetting = GlueSetting {
+        sign: Sign::Normal,
+        order: Order::Normal,
+        ratio: Ratio::ZERO,
+    };
+
+    /// The width of `glue` under this setting.
+    ///
+    /// Glue of another order is not adjusted at all: a normal glue in a box
+    /// stretched at fil order keeps its natural width.
+    pub fn width(self, glue: Glue) -> Scaled {
+        match self.sign {
+            Sign::Normal => glue.width,
+            Sign::Stretching if glue.stretch_order == self.order => {
+                glue.width.saturating_add(self.ratio.apply(glue.stretch))
+            }
+            Sign::Shrinking if glue.shrink_order == self.order => {
+                glue.width.saturating_sub(self.ratio.apply(glue.shrink))
+            }
+            _ => glue.width,
+        }
+    }
+}
+
+impl Default for GlueSetting {
+    fn default() -> GlueSetting {
+        GlueSetting::NORMAL
+    }
+}
+
+/// What a box is packed to: nothing, an exact size, or its natural size plus
+/// an amount.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Target {
+    /// No `to` and no `spread`: the natural size.
+    #[default]
+    Natural,
+    /// `to w`: the box is exactly `w` wide or tall.
+    To(Scaled),
+    /// `spread w`: the box is `w` wider or taller than its natural size.
+    Spread(Scaled),
+}
+
+/// A rule: a solid rectangle with three dimensions.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Rule {
+    /// The rectangle's dimensions.
+    pub dims: Dimensions,
+}
+
+impl Rule {
+    /// A rule of the given width, height and depth.
+    pub const fn new(width: Scaled, height: Scaled, depth: Scaled) -> Rule {
+        Rule {
+            dims: Dimensions::new(width, height, depth),
+        }
+    }
+}
+
+/// A character with its metrics already resolved.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Glyph {
+    /// The font the character was set in.
+    pub font: u16,
+    /// The character code.
+    pub ch: u32,
+    /// The character's metrics.
+    pub dims: Dimensions,
+}
+
+impl Glyph {
+    /// A glyph of the given font and character, with resolved metrics.
+    pub const fn new(font: u16, ch: u32, dims: Dimensions) -> Glyph {
+        Glyph { font, ch, dims }
+    }
+}
+
+/// One node of a list.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Node {
+    /// A horizontal box.
+    HList(HList),
+    /// A vertical box.
+    VList(VList),
+    /// A rule.
+    Rule(Rule),
+    /// A character.
+    Glyph(Glyph),
+    /// Glue.
+    Glue(Glue),
+    /// A kern of the given width.
+    Kern(Scaled),
+    /// A penalty of the given value.
+    Penalty(i32),
+}
+
+impl Node {
+    /// The node's three dimensions.  Glue and kerns are as wide as their
+    /// width and have no height or depth; a penalty has no dimensions.
+    pub fn dims(&self) -> Dimensions {
+        match self {
+            Node::HList(b) => b.dims,
+            Node::VList(b) => b.dims,
+            Node::Rule(r) => r.dims,
+            Node::Glyph(g) => g.dims,
+            Node::Glue(g) => Dimensions::new(g.width, 0, 0),
+            Node::Kern(w) => Dimensions::new(*w, 0, 0),
+            Node::Penalty(_) => Dimensions::ZERO,
+        }
+    }
+
+    /// The node's shift.  Only boxes move.
+    pub fn shift(&self) -> Scaled {
+        match self {
+            Node::HList(b) => b.shift,
+            Node::VList(b) => b.shift,
+            _ => 0,
+        }
+    }
+
+    /// A rule node.
+    pub const fn rule(width: Scaled, height: Scaled, depth: Scaled) -> Node {
+        Node::Rule(Rule::new(width, height, depth))
+    }
+
+    /// A glyph node with resolved metrics.
+    pub const fn glyph(font: u16, ch: u32, dims: Dimensions) -> Node {
+        Node::Glyph(Glyph::new(font, ch, dims))
+    }
+
+    /// A glue node.
+    pub const fn glue(glue: Glue) -> Node {
+        Node::Glue(glue)
+    }
+
+    /// A kern node.
+    pub const fn kern(width: Scaled) -> Node {
+        Node::Kern(width)
+    }
+
+    /// A penalty node.
+    pub const fn penalty(value: i32) -> Node {
+        Node::Penalty(value)
+    }
+}
+
+/// The four stretch and four shrink totals of a list, with the running
+/// dimensions packing needs.
+struct Totals {
+    width: i64,
+    height: i64,
+    depth: i64,
+    stretch: [i64; 4],
+    shrink: [i64; 4],
+}
+
+impl Totals {
+    fn new() -> Totals {
+        Totals {
+            width: 0,
+            height: 0,
+            depth: 0,
+            stretch: [0; 4],
+            shrink: [0; 4],
+        }
+    }
+
+    /// Walk a horizontal list: widths add up, heights and depths are the ink
+    /// extents, and glue contributes to the totals (tex.web:12975).
+    fn of_hlist(list: &[Node]) -> Totals {
+        let mut t = Totals::new();
+        for node in list {
+            let dims = node.dims();
+            t.width += dims.width as i64;
+            let s = node.shift() as i64;
+            t.height = t.height.max(dims.height as i64 - s);
+            t.depth = t.depth.max(dims.depth as i64 + s);
+            if let Node::Glue(g) = node {
+                t.add_glue(g);
+            }
+        }
+        t
+    }
+
+    /// Walk a vertical list: each box contributes its height plus the depth of
+    /// what came before it, and the last depth is left in `depth`
+    /// (tex.web:13205).
+    fn of_vlist(list: &[Node]) -> Totals {
+        let mut t = Totals::new();
+        for node in list {
+            match node {
+                Node::HList(_) | Node::VList(_) | Node::Rule(_) => {
+                    let dims = node.dims();
+                    t.height += t.depth + dims.height as i64;
+                    t.depth = dims.depth as i64;
+                    t.width = t.width.max(dims.width as i64 + node.shift() as i64);
+                }
+                Node::Glue(g) => {
+                    t.height += t.depth + g.width as i64;
+                    t.depth = 0;
+                    t.add_glue(g);
+                }
+                Node::Kern(w) => {
+                    t.height += t.depth + *w as i64;
+                    t.depth = 0;
+                }
+                _ => {}
+            }
+        }
+        t
+    }
+
+    fn add_glue(&mut self, g: &Glue) {
+        self.stretch[g.stretch_order.index()] += g.stretch as i64;
+        self.shrink[g.shrink_order.index()] += g.shrink as i64;
+    }
+}
+
+/// The glue setting for an excess of `excess` over the natural size, given
+/// the four stretch and four shrink totals (tex.web:13052).
+///
+/// Stretching picks the highest order of infinity present; shrinking picks
+/// normal first, then fil, fill and filll.  The ratio is the excess over the
+/// total of the chosen order, and is a magnitude: [Sign] says which way it
+/// moves.  When there is no glue of the chosen order the setting is
+/// [GlueSetting::NORMAL], because there is nothing to adjust.  When a box is
+/// overfull and only normal shrink is present, the ratio is one: the glue
+/// shrinks by its full amount and the box stays overfull.
+pub fn setting(excess: i64, stretch: [i64; 4], shrink: [i64; 4]) -> GlueSetting {
+    if excess == 0 {
+        return GlueSetting::NORMAL;
+    }
+    if excess > 0 {
+        let order = Order::ALL
+            .iter()
+            .rev()
+            .copied()
+            .find(|o| stretch[o.index()] != 0)
+            .unwrap_or(Order::Normal);
+        let total = stretch[order.index()];
+        if total == 0 {
+            return GlueSetting::NORMAL;
+        }
+        GlueSetting {
+            sign: Sign::Stretching,
+            order,
+            ratio: Ratio::new(excess, total),
+        }
+    } else {
+        let order = Order::ALL
+            .iter()
+            .copied()
+            .find(|o| shrink[o.index()] != 0)
+            .unwrap_or(Order::Normal);
+        let total = shrink[order.index()];
+        if total == 0 {
+            return GlueSetting::NORMAL;
+        }
+        // An overfull box shrinks its normal glue by its full amount and no
+        // more (tex.web:13110); a higher order of shrink is not capped.
+        if order == Order::Normal && -excess > total {
+            return GlueSetting {
+                sign: Sign::Shrinking,
+                order,
+                ratio: Ratio::ONE,
+            };
+        }
+        GlueSetting {
+            sign: Sign::Shrinking,
+            order,
+            ratio: Ratio::new(-excess, total),
+        }
+    }
+}
+
+/// A horizontal box: a list of nodes, the dimensions hpack gave it, the shift
+/// the list builder may set later, and the glue setting.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct HList {
+    /// The contents.
+    pub list: Vec<Node>,
+    /// The packed dimensions.
+    pub dims: Dimensions,
+    /// The shift: positive raises the ink, it does not change the advance.
+    pub shift: Scaled,
+    /// How the glue is adjusted when the box is rendered.
+    pub setting: GlueSetting,
+}
+
+impl HList {
+    /// The natural size of a horizontal list: the sum of the widths, the
+    /// tallest ink above the baseline and the deepest ink below it.
+    pub fn natural(list: &[Node]) -> Dimensions {
+        let t = Totals::of_hlist(list);
+        Dimensions::new(clamp(t.width), clamp(t.height), clamp(t.depth))
+    }
+
+    /// Pack a horizontal list (hpack, tex.web:12912).
+    pub fn packed(list: Vec<Node>, target: Target) -> HList {
+        let t = Totals::of_hlist(&list);
+        let width = match target {
+            Target::Natural => clamp(t.width),
+            Target::To(w) => w,
+            Target::Spread(w) => clamp(t.width + w as i64),
+        };
+        let dims = Dimensions::new(width, clamp(t.height), clamp(t.depth));
+        HList {
+            setting: setting(width as i64 - t.width, t.stretch, t.shrink),
+            list,
+            dims,
+            shift: 0,
+        }
+    }
+}
+
+/// A vertical box: a list of nodes, the dimensions vpackage gave it, the
+/// shift, and the glue setting.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct VList {
+    /// The contents.
+    pub list: Vec<Node>,
+    /// The packed dimensions.
+    pub dims: Dimensions,
+    /// The shift: positive moves the ink down.
+    pub shift: Scaled,
+    /// How the glue is adjusted when the box is rendered.
+    pub setting: GlueSetting,
+}
+
+impl VList {
+    /// The natural size of a vertical list, with the last depth capped by
+    /// `max_depth`; the excess moves into the height.
+    pub fn natural(list: &[Node], max_depth: Scaled) -> Dimensions {
+        let t = Totals::of_vlist(list);
+        let depth = t.depth.min(max_depth as i64);
+        let height = t.height + t.depth - depth;
+        Dimensions::new(clamp(t.width), clamp(height), clamp(depth))
+    }
+
+    /// Pack a vertical list (vpackage, tex.web:13161).
+    pub fn packed(list: Vec<Node>, target: Target, max_depth: Scaled) -> VList {
+        let t = Totals::of_vlist(&list);
+        let depth = t.depth.min(max_depth as i64);
+        let natural = t.height + t.depth - depth;
+        let height = match target {
+            Target::Natural => natural,
+            Target::To(h) => h as i64,
+            Target::Spread(h) => natural + h as i64,
+        };
+        let dims = Dimensions::new(clamp(t.width), clamp(height), clamp(depth));
+        VList {
+            setting: setting(height - natural, t.stretch, t.shrink),
+            list,
+            dims,
+            shift: 0,
+        }
+    }
+}
