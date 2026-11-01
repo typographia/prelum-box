@@ -21,6 +21,20 @@ pub type Scaled = i32;
 /// The largest legal dimension, 2^30 - 1 scaled points (tex.web:8495).
 pub const MAX_DIMEN: Scaled = 1_073_741_823;
 
+/// A dimension the user did not give: TeX's `null_flag` (tex.web:2951).
+///
+/// `\hrule` has a running width and `\vrule` a running height and depth.
+/// The value is below every real dimension, so packing ignores it, and the
+/// page writer resolves it against the enclosing box: a running width becomes
+/// the box's width, a running height its height, a running depth its depth.
+pub const NULL_DIMEN: Scaled = -1_073_741_824;
+
+/// Whether a dimension is running rather than given.
+#[must_use]
+pub const fn is_running(dimension: Scaled) -> bool {
+    dimension == NULL_DIMEN
+}
+
 /// Clamp an accumulated dimension into the legal range.
 pub fn clamp(value: i64) -> Scaled {
     if value > MAX_DIMEN as i64 {
