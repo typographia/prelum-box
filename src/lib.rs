@@ -459,6 +459,51 @@ impl Ligature {
     }
 }
 
+/// An insertion: vertical material that belongs to a page class but is not
+/// part of the page (tex.web:2966).
+///
+/// The class is the box number the user gave, and the three parameters are
+/// read when the insertion is made, because they belong to the page it lands
+/// on and not to the one it was written in: `\splittopskip` and
+/// `\splitmaxdepth` are for the split, and `\floatingpenalty` is charged
+/// when the material floats to a later page.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Ins {
+    /// The insertion class, 0 to 254; TeX turns 255 into 0.
+    pub class: u8,
+    /// The vertical material.
+    pub list: Vec<Node>,
+    /// The natural height plus depth of the material.
+    pub height: Scaled,
+    /// `\splittopskip` at the time of the insertion.
+    pub split_top: Glue,
+    /// `\splitmaxdepth` at the time of the insertion.
+    pub split_depth: Scaled,
+    /// `\floatingpenalty` at the time of the insertion.
+    pub float_cost: i32,
+}
+
+impl Ins {
+    /// An insertion of the given class and material.
+    pub const fn new(
+        class: u8,
+        list: Vec<Node>,
+        height: Scaled,
+        split_top: Glue,
+        split_depth: Scaled,
+        float_cost: i32,
+    ) -> Ins {
+        Ins {
+            class,
+            list,
+            height,
+            split_top,
+            split_depth,
+            float_cost,
+        }
+    }
+}
+
 /// One node of a list.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Node {
@@ -482,6 +527,8 @@ pub enum Node {
     /// after it, and what to put instead when no break is taken
     /// (§\discretionary§, tex.web:17330).
     Discretionary(Box<Discretionary>),
+    /// An insertion: vertical material for a page class (tex.web:2966).
+    Ins(Box<Ins>),
 }
 
 /// The three lists of a discretionary break.
@@ -509,6 +556,9 @@ impl Node {
             Node::Kern(w) => Dimensions::new(*w, 0, 0),
             Node::Penalty(_) => Dimensions::ZERO,
             Node::Discretionary(_) => Dimensions::ZERO,
+            // An insertion takes no space on the page it belongs to: it
+            // shrinks the goal instead (tex.web:19590).
+            Node::Ins(_) => Dimensions::ZERO,
         }
     }
 
@@ -550,6 +600,11 @@ impl Node {
     /// A kern node.
     pub const fn kern(width: Scaled) -> Node {
         Node::Kern(width)
+    }
+
+    /// An insertion node.
+    pub fn ins(ins: Ins) -> Node {
+        Node::Ins(Box::new(ins))
     }
 
     /// A discretionary break.
