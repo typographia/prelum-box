@@ -46,6 +46,45 @@ pub fn clamp(value: i64) -> Scaled {
     }
 }
 
+/// `print_scaled` (`tex.web:2211`): a dimension in points, to five decimal
+/// places, rounded — so 1.5pt prints as `1.5` and one scaled point prints as
+/// `0.00002`.
+///
+/// This is the only decimal form the engine has: the transcript prints it and
+/// the SVG writer prints it, so a coordinate in the output is the number
+/// `\showthe` would print for the same dimension.  The unit is the caller's.
+///
+/// # Panics
+///
+/// Never for a dimension: callers pass `|s| <= max_dimen` (2^30-1).
+#[must_use]
+pub fn print_scaled(s: Scaled) -> String {
+    // 2^16 scaled points per point (`unity`, `tex.web:2177`).
+    const UNITY: i32 = 65_536;
+    let mut s = s;
+    let mut out = String::new();
+    if s < 0 {
+        out.push('-');
+        s = -s;
+    }
+    out.push_str(&(s / UNITY).to_string());
+    out.push('.');
+    s = 10 * (s % UNITY) + 5;
+    let mut delta = 10;
+    loop {
+        if delta > UNITY {
+            // Round the last digit: `s:=s+@'100000-50000`.
+            s += 32_768 - 50_000;
+        }
+        out.push(char::from(b'0' + (s / UNITY) as u8));
+        s = 10 * (s % UNITY);
+        delta *= 10;
+        if s <= delta {
+            return out;
+        }
+    }
+}
+
 /// The order of infinity of a glue's stretch or shrink.
 ///
 /// The derived ordering is TeX's: normal glue gives way first, then fil, then
