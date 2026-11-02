@@ -86,6 +86,10 @@ pub struct Glue {
     pub stretch_order: Order,
     /// The order of the shrink.
     pub shrink_order: Order,
+    /// The glue parameter this specification came from, which the node-list
+    /// printer shows as `\glue(\baselineskip)`.  Glue the user wrote has no
+    /// name (tex.web:3796).
+    pub name: Option<&'static [u8]>,
 }
 
 impl Glue {
@@ -96,6 +100,7 @@ impl Glue {
         shrink: 0,
         stretch_order: Order::Normal,
         shrink_order: Order::Normal,
+        name: None,
     };
 
     /// A finite glue of the given width, stretch and shrink.
@@ -120,6 +125,14 @@ impl Glue {
     pub const fn with_shrink_order(self, order: Order) -> Glue {
         Glue {
             shrink_order: order,
+            ..self
+        }
+    }
+
+    /// The same glue, remembering the parameter it was read from.
+    pub const fn named(self, name: &'static [u8]) -> Glue {
+        Glue {
+            name: Some(name),
             ..self
         }
     }
