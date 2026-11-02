@@ -536,6 +536,36 @@ impl Ins {
     }
 }
 
+/// The three leader commands (tex.web:20800).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum LeaderKind {
+    /// `\leaders`: the copies are flush with the ends, and the leftover
+    /// space is shared between them.
+    Normal,
+    /// `\cleaders`: the copies are centred, half the leftover on each side.
+    Centered,
+    /// `\xleaders`: the leftover space is divided into equal gaps, one
+    /// between each pair of copies and half a gap at each end.
+    Expanded,
+}
+
+/// A glue whose space is filled with copies of a box or rule
+/// (tex.web:21902).
+///
+/// The node is glue as far as packing is concerned: its width, stretch and
+/// shrink are the glue's, and the copies are drawn only when the list is
+/// shipped.  That is why a `\leaders\hbox{...}\hskip 1fill` takes exactly
+/// the space the `\hskip` would.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Leaders {
+    /// How the copies are placed.
+    pub kind: LeaderKind,
+    /// The glue the copies fill.
+    pub glue: Glue,
+    /// The box or rule to repeat.
+    pub leader: Box<Node>,
+}
+
 /// One node of a list.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Node {
@@ -561,6 +591,8 @@ pub enum Node {
     Discretionary(Box<Discretionary>),
     /// An insertion: vertical material for a page class (tex.web:2966).
     Ins(Box<Ins>),
+    /// A glue filled with copies of a box or rule (tex.web:21902).
+    Leaders(Box<Leaders>),
 }
 
 /// The three lists of a discretionary break.
@@ -591,6 +623,8 @@ impl Node {
             // An insertion takes no space on the page it belongs to: it
             // shrinks the goal instead (tex.web:19590).
             Node::Ins(_) => Dimensions::ZERO,
+            // Leaders are glue: the copies are drawn when the list ships.
+            Node::Leaders(l) => Dimensions::new(l.glue.width, 0, 0),
         }
     }
 
@@ -644,6 +678,15 @@ impl Node {
         Node::Discretionary(Box::new(Discretionary { pre, post, replace }))
     }
 
+    /// A leaders node.
+    pub fn leaders(kind: LeaderKind, glue: Glue, leader: Node) -> Node {
+        Node::Leaders(Box::new(Leaders {
+            kind,
+            glue,
+            leader: Box::new(leader),
+        }))
+    }
+
     /// A penalty node.
     pub const fn penalty(value: i32) -> Node {
         Node::Penalty(value)
@@ -681,8 +724,10 @@ impl Totals {
             let s = node.shift() as i64;
             t.height = t.height.max(dims.height as i64 - s);
             t.depth = t.depth.max(dims.depth as i64 + s);
-            if let Node::Glue(g) = node {
-                t.add_glue(g);
+            match node {
+                Node::Glue(g) => t.add_glue(g),
+                Node::Leaders(l) => t.add_glue(&l.glue),
+                _ => {}
             }
         }
         t
@@ -705,6 +750,11 @@ impl Totals {
                     t.height += t.depth + g.width as i64;
                     t.depth = 0;
                     t.add_glue(g);
+                }
+                Node::Leaders(l) => {
+                    t.height += t.depth + l.glue.width as i64;
+                    t.depth = 0;
+                    t.add_glue(&l.glue);
                 }
                 Node::Kern(w) => {
                     t.height += t.depth + *w as i64;
