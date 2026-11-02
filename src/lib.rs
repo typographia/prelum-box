@@ -35,6 +35,38 @@ pub const fn is_running(dimension: Scaled) -> bool {
     dimension == NULL_DIMEN
 }
 
+/// The largest finite badness (`inf_bad`, tex.web:2350).
+pub const INF_BAD: i32 = 10_000;
+
+/// `badness` (tex.web:2337): how bad it is to stretch or shrink by `t` when
+/// `s` is available.
+///
+/// The cube is computed on a scaled `r` so that a large ratio cannot
+/// overflow: `r = t/s` in units of 1/297, and `r^3/2^18` is the badness,
+/// rounded to the nearest integer (tex.web:2346).  A ratio above 1290 is
+/// infinitely bad, which is what makes a box that cannot be adjusted at all
+/// cost `inf_bad` rather than an enormous finite number.
+#[must_use]
+pub fn badness(t: i64, s: i64) -> i32 {
+    if t == 0 {
+        return 0;
+    }
+    if s <= 0 {
+        return INF_BAD;
+    }
+    let r = if t <= 7_230_584 {
+        t * 297 / s
+    } else if s >= 1_663_497 {
+        t / (s / 297)
+    } else {
+        t
+    };
+    if r > 1290 {
+        return INF_BAD;
+    }
+    ((r * r * r + 131_072) / 262_144) as i32
+}
+
 /// Clamp an accumulated dimension into the legal range.
 pub fn clamp(value: i64) -> Scaled {
     if value > MAX_DIMEN as i64 {
@@ -688,6 +720,197 @@ impl Totals {
         self.stretch[g.stretch_order.index()] += g.stretch as i64;
         self.shrink[g.shrink_order.index()] += g.shrink as i64;
     }
+}
+
+/// Where a vertical list breaks (vert_break, tex.web:18914).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Split {
+    /// The index of the node that starts the remainder.
+    pub at: usize,
+    /// The natural height plus depth of the material before the break.
+    pub height: Scaled,
+}
+
+/// `vert_break` (tex.web:18914): the best place to break a vertical list so
+/// as to get a box of height `height` with maximum depth `max_depth`.
+///
+/// A glue is a legal breakpoint when the node before it is a box or an
+/// explicit kern, and a kern is one when a glue follows it; a penalty is one
+/// wherever it appears.  Each breakpoint is costed by the badness of the
+/// height so far plus the penalty, and the cheapest wins, a later break
+/// preferred at equal cost.  The end of the list is a breakpoint that ejects,
+/// so a list always breaks somewhere — at the end when nothing fits.
+///
+/// The height returned is `cur_height + prev_dp` at the break, which is the
+/// natural size of the box the break would make; the page builder needs it to
+/// know how much room the split-off material takes.
+///
+/// Not modelled: TeX reports infinitely shrinkable glue in a splittable list
+/// and makes its order normal (tex.web:19017).  The amount is counted here
+/// either way, which is what the correction leaves behind, but the node keeps
+/// its order.
+#[must_use]
+pub fn vert_break(list: &[Node], height: Scaled, max_depth: Scaled) -> Split {
+    /// A break that cannot be taken (awful_bad).
+    const AWFUL_BAD: i64 = 1_073_741_823;
+    /// \pagebreak's penalty (eject_penalty).
+    const EJECT_PENALTY: i64 = -10_000;
+    /// A penalty this large makes the node no breakpoint (inf_penalty).
+    const INF_PENALTY: i64 = 10_000;
+    /// More than inf_bad, but less than awful_bad (deplorable).
+    const DEPLORABLE: i64 = 100_000;
+
+    let h = i64::from(height);
+    let d = i64::from(max_depth);
+    let mut cur = 0i64;
+    let mut prev_dp = 0i64;
+    let mut stretch = [0i64; 4];
+    let mut shrink = 0i64;
+    let mut least = AWFUL_BAD;
+    let mut best = Split {
+        at: list.len(),
+        height: 0,
+    };
+
+    let mut i = 0;
+    loop {
+        // The penalty at this node, or nothing when it is not a breakpoint.
+        let mut penalty: Option<i64> = None;
+        let mut measure = false;
+        if i == list.len() {
+            penalty = Some(EJECT_PENALTY);
+        } else {
+            match &list[i] {
+                Node::HList(_) | Node::VList(_) | Node::Rule(_) => {
+                    let dims = list[i].dims();
+                    cur += prev_dp + i64::from(dims.height);
+                    prev_dp = i64::from(dims.depth);
+                }
+                Node::Glue(_) => {
+                    if i > 0 && precedes_break(&list[i - 1]) {
+                        penalty = Some(0);
+                    }
+                    measure = true;
+                }
+                Node::Kern(_) => {
+                    // A kern is a breakpoint when a glue follows it, or when
+                    // it is the last node, which TeX treats as followed by a
+                    // penalty (tex.web:18973).
+                    if matches!(list.get(i + 1), Some(Node::Glue(_))) {
+                        penalty = Some(0);
+                    }
+                    measure = true;
+                }
+                Node::Penalty(p) => penalty = Some(i64::from(*p)),
+                // Marks and insertions take no part in the measurement.
+                _ => {}
+            }
+        }
+
+        if let Some(pi) = penalty {
+            if pi < INF_PENALTY {
+                let b = if cur < h {
+                    if stretch[1] != 0 || stretch[2] != 0 || stretch[3] != 0 {
+                        0
+                    } else {
+                        i64::from(badness(h - cur, stretch[0]))
+                    }
+                } else if cur - h > shrink {
+                    AWFUL_BAD
+                } else {
+                    i64::from(badness(cur - h, shrink))
+                };
+                let cost = if b < AWFUL_BAD {
+                    if pi <= EJECT_PENALTY {
+                        pi
+                    } else if b < i64::from(INF_BAD) {
+                        b + pi
+                    } else {
+                        DEPLORABLE
+                    }
+                } else {
+                    b
+                };
+                if cost <= least {
+                    least = cost;
+                    best = Split {
+                        at: i,
+                        height: clamp(cur + prev_dp),
+                    };
+                }
+                if cost == AWFUL_BAD || pi <= EJECT_PENALTY {
+                    return best;
+                }
+            }
+        }
+
+        if measure {
+            match &list[i] {
+                Node::Glue(g) => {
+                    stretch[g.stretch_order.index()] += i64::from(g.stretch);
+                    shrink += i64::from(g.shrink);
+                    cur += prev_dp + i64::from(g.width);
+                }
+                Node::Kern(w) => cur += prev_dp + i64::from(*w),
+                _ => {}
+            }
+            prev_dp = 0;
+        }
+        // A negative \splitmaxdepth has to be honoured too, so the clamp is
+        // applied even after a glue (tex.web:18959).
+        if prev_dp > d {
+            cur += prev_dp - d;
+            prev_dp = d;
+        }
+        if i == list.len() {
+            return best;
+        }
+        i += 1;
+    }
+}
+
+/// `precedes_break` (tex.web:19011): a glue is a legal breakpoint only after
+/// a box or an explicit kern.
+fn precedes_break(node: &Node) -> bool {
+    matches!(
+        node,
+        Node::HList(_) | Node::VList(_) | Node::Rule(_) | Node::Kern(_)
+    )
+}
+
+/// `prune_page_top` (tex.web:18869): the material after a vertical break.
+///
+/// The glue, kerns and penalties at the top of the remainder are dropped,
+/// because they separated material that is no longer above them, and
+/// `split_top` is put before the first box, shortened by the box's height
+/// so that the two together are as tall as the glue.  Marks and insertions
+/// are kept, and so is anything the engine does not recognise.
+#[must_use]
+pub fn prune_page_top(list: Vec<Node>, split_top: Glue) -> Vec<Node> {
+    let mut out: Vec<Node> = Vec::with_capacity(list.len());
+    let mut rest = list.into_iter();
+    for node in rest.by_ref() {
+        match node {
+            Node::HList(_) | Node::VList(_) | Node::Rule(_) => {
+                let height = node.dims().height;
+                let width = if split_top.width > height {
+                    split_top.width - height
+                } else {
+                    0
+                };
+                out.push(Node::glue(Glue {
+                    width,
+                    ..split_top.named(b"splittopskip")
+                }));
+                out.push(node);
+                out.extend(rest);
+                return out;
+            }
+            Node::Glue(_) | Node::Kern(_) | Node::Penalty(_) => {}
+            other => out.push(other),
+        }
+    }
+    out
 }
 
 /// The glue setting for an excess of `excess` over the natural size, given
