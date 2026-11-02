@@ -153,6 +153,7 @@ pub const NAMED_GLUE: &[&[u8]] = &[
     b"lineskip",
     b"baselineskip",
     b"tabskip",
+    b"topskip",
 ];
 
 /// The static name a glue node uses for a name, if the engine names it.
