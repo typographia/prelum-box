@@ -419,6 +419,46 @@ impl Glyph {
     }
 }
 
+/// A ligature: one glyph fabricated from two or more characters
+/// (tex.web:3003).
+///
+/// The ligature has the font and metrics of the character it became, and the
+/// characters it replaced are kept in order: `\showbox` prints them, and
+/// hyphenation reads them when it looks for a break inside a word.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Ligature {
+    /// The font the ligature was set in.
+    pub font: u16,
+    /// The character code of the ligature itself.
+    pub ch: u32,
+    /// The ligature's metrics.
+    pub dims: Dimensions,
+    /// The characters the ligature replaced, in the order they were read.
+    pub components: Vec<u8>,
+    /// Which implicit boundaries took part (tex.web:3013): bit 1 is the left
+    /// boundary, bit 0 the right one.
+    pub boundaries: u8,
+}
+
+impl Ligature {
+    /// A ligature of the given font, character, metrics and components.
+    pub const fn new(
+        font: u16,
+        ch: u32,
+        dims: Dimensions,
+        components: Vec<u8>,
+        boundaries: u8,
+    ) -> Ligature {
+        Ligature {
+            font,
+            ch,
+            dims,
+            components,
+            boundaries,
+        }
+    }
+}
+
 /// One node of a list.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Node {
@@ -430,6 +470,8 @@ pub enum Node {
     Rule(Rule),
     /// A character.
     Glyph(Glyph),
+    /// A character made from several (tex.web:3003).
+    Ligature(Ligature),
     /// Glue.
     Glue(Glue),
     /// A kern of the given width.
@@ -462,6 +504,7 @@ impl Node {
             Node::VList(b) => b.dims,
             Node::Rule(r) => r.dims,
             Node::Glyph(g) => g.dims,
+            Node::Ligature(l) => l.dims,
             Node::Glue(g) => Dimensions::new(g.width, 0, 0),
             Node::Kern(w) => Dimensions::new(*w, 0, 0),
             Node::Penalty(_) => Dimensions::ZERO,
@@ -486,6 +529,17 @@ impl Node {
     /// A glyph node with resolved metrics.
     pub const fn glyph(font: u16, ch: u32, dims: Dimensions) -> Node {
         Node::Glyph(Glyph::new(font, ch, dims))
+    }
+
+    /// A ligature node.
+    pub fn ligature(
+        font: u16,
+        ch: u32,
+        dims: Dimensions,
+        components: Vec<u8>,
+        boundaries: u8,
+    ) -> Node {
+        Node::Ligature(Ligature::new(font, ch, dims, components, boundaries))
     }
 
     /// A glue node.
