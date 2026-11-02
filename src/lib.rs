@@ -700,7 +700,8 @@ pub struct HList {
     pub list: Vec<Node>,
     /// The packed dimensions.
     pub dims: Dimensions,
-    /// The shift: positive raises the ink, it does not change the advance.
+    /// The shift: positive moves the ink down, it does not change the
+    /// advance (tex.web:21035, where `\raise` stores a negative one).
     pub shift: Scaled,
     /// How the glue is adjusted when the box is rendered.
     pub setting: GlueSetting,
