@@ -138,6 +138,29 @@ impl Glue {
     }
 }
 
+/// The glue parameters the engine names, in the order it names them.
+///
+/// A glue node remembers which parameter it came from, so the node printer can
+/// say \glue(\baselineskip).  That name is a static slice, which a format
+/// cannot write; this table is the inverse, so a loaded node names its
+/// parameter again instead of losing it.
+pub const NAMED_GLUE: &[&[u8]] = &[
+    b"spaceskip",
+    b"parskip",
+    b"parfillskip",
+    b"leftskip",
+    b"rightskip",
+    b"lineskip",
+    b"baselineskip",
+    b"tabskip",
+];
+
+/// The static name a glue node uses for a name, if the engine names it.
+#[must_use]
+pub fn glue_name(name: &[u8]) -> Option<&'static [u8]> {
+    NAMED_GLUE.iter().copied().find(|n| *n == name)
+}
+
 /// The three dimensions of a box or a rule.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Dimensions {
