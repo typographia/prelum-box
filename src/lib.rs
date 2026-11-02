@@ -360,6 +360,21 @@ pub enum Node {
     Kern(Scaled),
     /// A penalty of the given value.
     Penalty(i32),
+    /// A discretionary break: what to put before the break, what to put
+    /// after it, and what to put instead when no break is taken
+    /// (§\discretionary§, tex.web:17330).
+    Discretionary(Box<Discretionary>),
+}
+
+/// The three lists of a discretionary break.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Discretionary {
+    /// The material before the break, such as a hyphen.
+    pub pre: Vec<Node>,
+    /// The material after the break.
+    pub post: Vec<Node>,
+    /// The material used when the break is not taken.
+    pub replace: Vec<Node>,
 }
 
 impl Node {
@@ -374,6 +389,7 @@ impl Node {
             Node::Glue(g) => Dimensions::new(g.width, 0, 0),
             Node::Kern(w) => Dimensions::new(*w, 0, 0),
             Node::Penalty(_) => Dimensions::ZERO,
+            Node::Discretionary(_) => Dimensions::ZERO,
         }
     }
 
@@ -404,6 +420,11 @@ impl Node {
     /// A kern node.
     pub const fn kern(width: Scaled) -> Node {
         Node::Kern(width)
+    }
+
+    /// A discretionary break.
+    pub fn disc(pre: Vec<Node>, post: Vec<Node>, replace: Vec<Node>) -> Node {
+        Node::Discretionary(Box::new(Discretionary { pre, post, replace }))
     }
 
     /// A penalty node.
