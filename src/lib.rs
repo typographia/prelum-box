@@ -767,7 +767,14 @@ impl Totals {
             t.depth = t.depth.max(dims.depth as i64 + s);
             match node {
                 Node::Glue(g) => t.add_glue(g),
-                Node::Leaders(l) => t.add_glue(&l.glue),
+                // The pattern's own box counts toward the height and depth
+                // (tex.web:13023).
+                Node::Leaders(l) => {
+                    t.add_glue(&l.glue);
+                    let dims = l.leader.dims();
+                    t.height = t.height.max(dims.height as i64);
+                    t.depth = t.depth.max(dims.depth as i64);
+                }
                 _ => {}
             }
         }
@@ -795,6 +802,9 @@ impl Totals {
                 Node::Leaders(l) => {
                     t.height += t.depth + l.glue.width as i64;
                     t.depth = 0;
+                    // The pattern's width counts toward the box's width
+                    // (tex.web:13216).
+                    t.width = t.width.max(l.leader.dims().width as i64);
                     t.add_glue(&l.glue);
                 }
                 Node::Kern(w) => {
