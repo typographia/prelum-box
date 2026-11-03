@@ -1129,6 +1129,17 @@ impl HList {
 
     /// Pack a horizontal list (hpack, tex.web:12912).
     pub fn packed(list: Vec<Node>, target: Target) -> HList {
+        Self::packed_with(list, target, Overfull::default())
+    }
+
+    /// Pack a horizontal list, marking it when it is overfull beyond
+    /// `\hfuzz`: TeX appends a rule of the `\overfullrule` width to the end
+    /// of the list (tex.web:13132).
+    ///
+    /// The rule joins the list after the dimensions are fixed, so it sticks
+    /// out of the box instead of widening it, and its height and depth stay
+    /// running until a renderer resolves them against the box.
+    pub fn packed_with(mut list: Vec<Node>, target: Target, overfull: Overfull) -> HList {
         let t = Totals::of_hlist(&list);
         let width = match target {
             Target::Natural => clamp(t.width),
@@ -1136,13 +1147,42 @@ impl HList {
             Target::Spread(w) => clamp(t.width + w as i64),
         };
         let dims = Dimensions::new(width, clamp(t.height), clamp(t.depth));
+        let setting = setting(width as i64 - t.width, t.stretch, t.shrink);
+        // The excess the box cannot shrink away, which is what the rule
+        // measures; a fil or fill shrink is never overfull, so the chosen
+        // order has to be the normal one.
+        let shortfall = t.width - i64::from(width);
+        let normal_shrink = t.shrink[Order::Normal.index()];
+        let infinite = t.shrink[Order::Fil.index()] != 0
+            || t.shrink[Order::Fill.index()] != 0
+            || t.shrink[Order::Filll.index()] != 0;
+        if overfull.rule > 0
+            && !infinite
+            && !list.is_empty()
+            && shortfall - normal_shrink > i64::from(overfull.fuzz)
+        {
+            list.push(Node::Rule(Rule {
+                dims: Dimensions::new(overfull.rule, NULL_DIMEN, NULL_DIMEN),
+            }));
+        }
         HList {
-            setting: setting(width as i64 - t.width, t.stretch, t.shrink),
+            setting,
             list,
             dims,
             shift: 0,
         }
     }
+}
+
+/// The two parameters that decide whether hpack marks an overfull box:
+/// `\overfullrule`'s width and the `\hfuzz` that hides a small excess
+/// (tex.web:13132).  Both zero, which is where iniTeX starts, adds nothing.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Overfull {
+    /// The width of the rule `\overfullrule` asks for.
+    pub rule: Scaled,
+    /// The excess `\hfuzz` allows before the rule is added.
+    pub fuzz: Scaled,
 }
 
 /// A vertical box: a list of nodes, the dimensions vpackage gave it, the

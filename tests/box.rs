@@ -3,8 +3,8 @@
 //! Test names follow the obligations in spec/box.allium.
 
 use prelum_box::{
-    clamp, setting, Dimensions, Glue, GlueSetting, Glyph, HList, Node, Order, Ratio, Rule, Sign,
-    Target, VList, MAX_DIMEN,
+    clamp, is_running, setting, Dimensions, Glue, GlueSetting, Glyph, HList, Node, Order, Overfull,
+    Ratio, Rule, Sign, Target, VList, MAX_DIMEN,
 };
 
 /// A glyph whose metrics are given directly: packing never looks at a font.
@@ -134,6 +134,59 @@ fn rule_failure_an_overfull_hlist_uses_the_maximum_shrink_1() {
     assert_eq!(h.setting.order, Order::Fil);
     assert_eq!(h.setting.ratio, Ratio::new(15, 10));
     assert_eq!(h.setting.width(shrink), -15);
+}
+
+#[test]
+fn rule_success_an_overfull_hlist_ends_with_the_overfull_rule() {
+    // Five points of excess over the shrink, `\hfuzz` at zero and
+    // `\overfullrule` at 5pt: TeX appends a rule of that width, and the box
+    // keeps the width it was packed to.
+    let shrink = Glue::new(0, 0, 10);
+    let list = vec![glyph(20, 0, 0), Node::glue(shrink)];
+    let overfull = Overfull { rule: 5, fuzz: 0 };
+    let h = HList::packed_with(list, Target::To(5), overfull);
+    assert_eq!(h.dims.width, 5, "the rule does not widen the box");
+    let Some(Node::Rule(rule)) = h.list.last() else {
+        panic!("the list ends with a rule: {:?}", h.list);
+    };
+    assert_eq!(rule.dims.width, 5);
+    assert!(is_running(rule.dims.height), "the rule's height is running");
+    assert!(is_running(rule.dims.depth), "the rule's depth is running");
+}
+
+#[test]
+fn rule_failure_an_overfull_hlist_ends_with_the_overfull_rule_1() {
+    // \overfullrule at zero marks nothing, however overfull the box is.
+    let list = vec![glyph(20, 0, 0)];
+    let h = HList::packed_with(list, Target::To(5), Overfull::default());
+    assert!(
+        matches!(h.list.last(), Some(Node::Glyph(_))),
+        "{:?}",
+        h.list
+    );
+}
+
+#[test]
+fn rule_success_a_box_inside_the_fuzz_is_not_marked() {
+    // Two points too wide, with `\hfuzz` at 2pt: the excess is not more than
+    // the fuzz, so no rule is added.
+    let list = vec![glyph(12, 0, 0)];
+    let overfull = Overfull { rule: 5, fuzz: 2 };
+    let h = HList::packed_with(list, Target::To(10), overfull);
+    assert!(
+        matches!(h.list.last(), Some(Node::Glyph(_))),
+        "{:?}",
+        h.list
+    );
+}
+
+#[test]
+fn rule_failure_a_box_inside_the_fuzz_is_not_marked_1() {
+    // One scaled point more than the fuzz and the rule appears.
+    let list = vec![glyph(12, 0, 0)];
+    let overfull = Overfull { rule: 5, fuzz: 1 };
+    let h = HList::packed_with(list, Target::To(10), overfull);
+    assert!(matches!(h.list.last(), Some(Node::Rule(_))), "{:?}", h.list);
 }
 
 #[test]
