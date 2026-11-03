@@ -566,6 +566,20 @@ pub struct Leaders {
     pub leader: Box<Node>,
 }
 
+/// A mark node (tex.web:2966).
+///
+/// The text is a token list, not a box: it is never set, only handed to the
+/// output routine through \botmark and its companions.  Plain TeX has one
+/// class of mark, 0.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Mark {
+    /// The mark class, 0 for plain TeX's \mark.
+    pub class: u8,
+    /// The token list the mark carries.  It has no source positions: the
+    /// mark outlives the input it came from.
+    pub text: Vec<prelum_input::Token>,
+}
+
 /// One node of a list.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Node {
@@ -593,6 +607,9 @@ pub enum Node {
     Ins(Box<Ins>),
     /// A glue filled with copies of a box or rule (tex.web:21902).
     Leaders(Box<Leaders>),
+    /// A mark: text that travels with the page rather than being set where
+    /// it is written (tex.web:2966).
+    Mark(Box<Mark>),
 }
 
 /// The three lists of a discretionary break.
@@ -622,7 +639,7 @@ impl Node {
             Node::Discretionary(_) => Dimensions::ZERO,
             // An insertion takes no space on the page it belongs to: it
             // shrinks the goal instead (tex.web:19590).
-            Node::Ins(_) => Dimensions::ZERO,
+            Node::Ins(_) | Node::Mark(_) => Dimensions::ZERO,
             // Leaders are glue: the copies are drawn when the list ships.
             Node::Leaders(l) => Dimensions::new(l.glue.width, 0, 0),
         }
@@ -685,6 +702,11 @@ impl Node {
             glue,
             leader: Box::new(leader),
         }))
+    }
+
+    /// A mark node of class 0.
+    pub fn mark(text: Vec<prelum_input::Token>) -> Node {
+        Node::Mark(Box::new(Mark { class: 0, text }))
     }
 
     /// A penalty node.
@@ -837,7 +859,7 @@ pub fn vert_break(list: &[Node], height: Scaled, max_depth: Scaled) -> Split {
                     prev_dp = i64::from(dims.depth);
                 }
                 Node::Glue(_) => {
-                    if i > 0 && precedes_break(&list[i - 1]) {
+                    if i > 0 && precedes_break(list, i) {
                         penalty = Some(0);
                     }
                     measure = true;
@@ -921,11 +943,19 @@ pub fn vert_break(list: &[Node], height: Scaled, max_depth: Scaled) -> Split {
 
 /// `precedes_break` (tex.web:19011): a glue is a legal breakpoint only after
 /// a box or an explicit kern.
-fn precedes_break(node: &Node) -> bool {
-    matches!(
-        node,
-        Node::HList(_) | Node::VList(_) | Node::Rule(_) | Node::Kern(_)
-    )
+fn precedes_break(list: &[Node], i: usize) -> bool {
+    // Marks and insertions take no room, so they do not stop a glue from
+    // separating the box before them from the box after (tex.web:19011).
+    list[..i]
+        .iter()
+        .rev()
+        .find(|node| !matches!(node, Node::Mark(_) | Node::Ins(_)))
+        .is_some_and(|node| {
+            matches!(
+                node,
+                Node::HList(_) | Node::VList(_) | Node::Rule(_) | Node::Kern(_)
+            )
+        })
 }
 
 /// `prune_page_top` (tex.web:18869): the material after a vertical break.
