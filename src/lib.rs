@@ -304,9 +304,15 @@ impl Ratio {
     /// One: the glue moves by its full stretch or shrink.
     pub const ONE: Ratio = Ratio { num: 1, den: 1 };
 
-    /// The quotient `num / den`, reduced.  The denominator must be positive.
+    /// The quotient `num / den`, reduced.  The denominator must not be zero.
+    ///
+    /// A negative denominator is folded into the numerator: the ratio is a
+    /// signed quantity, because TeX divides by the total stretch whatever its
+    /// sign (tex.web:13048), and a box can be given a negative stretch such as
+    /// `\hskip 0pt plus -1bp`.  The stored denominator is then positive.
     pub fn new(num: i64, den: i64) -> Ratio {
-        assert!(den > 0, "a ratio's denominator must be positive");
+        assert!(den != 0, "a ratio's denominator must not be zero");
+        let (num, den) = if den < 0 { (-num, -den) } else { (num, den) };
         if num == 0 {
             return Ratio::ZERO;
         }
@@ -1027,8 +1033,11 @@ pub fn prune_page_top(list: Vec<Node>, split_top: Glue) -> Vec<Node> {
 ///
 /// Stretching picks the highest order of infinity present; shrinking picks
 /// normal first, then fil, fill and filll.  The ratio is the excess over the
-/// total of the chosen order, and is a magnitude: [Sign] says which way it
-/// moves.  When there is no glue of the chosen order the setting is
+/// total of the chosen order.  It is signed: a total stretch that is negative,
+/// as `plus -1bp` gives, makes the ratio negative and the glue moves the
+/// other way, which is how `\hbox spread2pt{\hskip0pt plus-1bp}` reaches its
+/// target (tex.web:13048).  When there is no glue of the chosen order the
+/// setting is
 /// [GlueSetting::NORMAL], because there is nothing to adjust.  When a box is
 /// overfull and only normal shrink is present, the ratio is one: the glue
 /// shrinks by its full amount and the box stays overfull.

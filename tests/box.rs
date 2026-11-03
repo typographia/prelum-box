@@ -74,6 +74,26 @@ fn rule_failure_an_hlist_stretches_to_its_target_1() {
 }
 
 #[test]
+fn rule_success_a_negative_stretch_stretches_the_other_way() {
+    // plus -1bp: the total stretch is negative, so the ratio is negative and
+    // the glue narrows to reach the target (tex.web:13048).
+    let g = Glue::new(0, -65_781, 0);
+    let h = HList::packed(vec![Node::glue(g)], Target::To(131_072));
+    assert_eq!(h.setting.sign, Sign::Stretching);
+    assert_eq!(h.setting.ratio, Ratio::new(-131_072, 65_781));
+    assert_eq!(h.setting.width(g), 131_072);
+}
+
+#[test]
+fn rule_failure_a_negative_stretch_stretches_the_other_way_1() {
+    // A positive stretch gives a positive ratio.
+    let g = Glue::new(0, 65_781, 0);
+    let h = HList::packed(vec![Node::glue(g)], Target::To(131_072));
+    assert_eq!(h.setting.ratio, Ratio::new(131_072, 65_781));
+    assert_eq!(h.setting.width(g), 131_072);
+}
+
+#[test]
 fn rule_success_an_hlist_shrinks_to_its_target() {
     let shrink = Glue::new(0, 0, 10);
     let list = vec![glyph(20, 0, 0), Node::glue(shrink)];
