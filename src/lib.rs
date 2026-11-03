@@ -761,6 +761,18 @@ impl Totals {
         }
     }
 
+    /// Fold another list's totals into these, for the third list of a
+    /// discretionary, which stands where the node does.
+    fn merge(&mut self, other: Totals) {
+        self.width += other.width;
+        self.height = self.height.max(other.height);
+        self.depth = self.depth.max(other.depth);
+        for i in 0..4 {
+            self.stretch[i] += other.stretch[i];
+            self.shrink[i] += other.shrink[i];
+        }
+    }
+
     /// Walk a horizontal list: widths add up, heights and depths are the ink
     /// extents, and glue contributes to the totals (tex.web:12975).
     fn of_hlist(list: &[Node]) -> Totals {
@@ -772,6 +784,10 @@ impl Totals {
             t.height = t.height.max(dims.height as i64 - s);
             t.depth = t.depth.max(dims.depth as i64 + s);
             match node {
+                // A discretionary is set as its third list when no break is
+                // taken there, and TeX keeps that list inline after the node
+                // (tex.web:21444), so it is part of the box's size.
+                Node::Discretionary(d) => t.merge(Totals::of_hlist(&d.replace)),
                 Node::Glue(g) => t.add_glue(g),
                 // The pattern's own box counts toward the height and depth
                 // (tex.web:13023).
