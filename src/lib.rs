@@ -610,6 +610,20 @@ pub enum Node {
     /// A mark: text that travels with the page rather than being set where
     /// it is written (tex.web:2966).
     Mark(Box<Mark>),
+    /// A whatsit that says something to the output: a \special
+    /// (tex.web:13500).
+    Special(Box<Special>),
+}
+
+/// A \special: bytes for whatever reads the output file.
+///
+/// It takes no room and is drawn by nobody.  The DVI writer turns it into an
+/// xxx opcode, which is how a driver is told to do something the page cannot
+/// say.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Special {
+    /// The bytes, already expanded and rendered by the interpreter.
+    pub text: Vec<u8>,
 }
 
 /// The three lists of a discretionary break.
@@ -639,7 +653,7 @@ impl Node {
             Node::Discretionary(_) => Dimensions::ZERO,
             // An insertion takes no space on the page it belongs to: it
             // shrinks the goal instead (tex.web:19590).
-            Node::Ins(_) | Node::Mark(_) => Dimensions::ZERO,
+            Node::Ins(_) | Node::Mark(_) | Node::Special(_) => Dimensions::ZERO,
             // Leaders are glue: the copies are drawn when the list ships.
             Node::Leaders(l) => Dimensions::new(l.glue.width, 0, 0),
         }
@@ -702,6 +716,11 @@ impl Node {
             glue,
             leader: Box::new(leader),
         }))
+    }
+
+    /// A \special carrying the given bytes.
+    pub fn special(text: Vec<u8>) -> Node {
+        Node::Special(Box::new(Special { text }))
     }
 
     /// A mark node of class 0.
