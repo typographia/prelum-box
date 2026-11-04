@@ -623,6 +623,10 @@ pub enum Node {
     /// A whatsit that says something to the output: a \special
     /// (tex.web:13500).
     Special(Box<Special>),
+    /// A deferred \write (tex.web:24847): the text is written when the box
+    /// that holds it is shipped out, and the listing shows it where it was
+    /// written.
+    Write(Box<Write>),
 }
 
 /// A \special: bytes for whatever reads the output file.
@@ -633,6 +637,17 @@ pub enum Node {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Special {
     /// The bytes, already expanded and rendered by the interpreter.
+    pub text: Vec<u8>,
+}
+
+/// A deferred \write: the stream and the text, kept as a whatsit until the
+/// page that holds it is shipped out.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Write {
+    /// TeX's stream number: 0 to 15 is a file, 16 the log and 17 the
+    /// terminal (tex.web:24685).
+    pub stream: i32,
+    /// The text, already expanded.
     pub text: Vec<u8>,
 }
 
@@ -663,7 +678,9 @@ impl Node {
             Node::Discretionary(_) => Dimensions::ZERO,
             // An insertion takes no space on the page it belongs to: it
             // shrinks the goal instead (tex.web:19590).
-            Node::Ins(_) | Node::Mark(_) | Node::Special(_) | Node::Adjust(_) => Dimensions::ZERO,
+            Node::Ins(_) | Node::Mark(_) | Node::Special(_) | Node::Write(_) | Node::Adjust(_) => {
+                Dimensions::ZERO
+            }
             // Leaders are glue: the copies are drawn when the list ships.
             Node::Leaders(l) => Dimensions::new(l.glue.width, 0, 0),
         }
@@ -731,6 +748,12 @@ impl Node {
     /// A \special carrying the given bytes.
     pub fn special(text: Vec<u8>) -> Node {
         Node::Special(Box::new(Special { text }))
+    }
+
+    /// A deferred \write whatsit.
+    #[must_use]
+    pub fn write(stream: i32, text: Vec<u8>) -> Node {
+        Node::Write(Box::new(Write { stream, text }))
     }
 
     /// A mark node of class 0.
