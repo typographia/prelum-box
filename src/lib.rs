@@ -616,6 +616,10 @@ pub enum Node {
     /// A mark: text that travels with the page rather than being set where
     /// it is written (tex.web:2966).
     Mark(Box<Mark>),
+    /// The vertical material of a \vadjust, waiting in the line it was
+    /// written in until the line is packed (tex.web:2966).  It takes no
+    /// room in the line and is moved out to the enclosing vertical list.
+    Adjust(Vec<Node>),
     /// A whatsit that says something to the output: a \special
     /// (tex.web:13500).
     Special(Box<Special>),
@@ -659,7 +663,7 @@ impl Node {
             Node::Discretionary(_) => Dimensions::ZERO,
             // An insertion takes no space on the page it belongs to: it
             // shrinks the goal instead (tex.web:19590).
-            Node::Ins(_) | Node::Mark(_) | Node::Special(_) => Dimensions::ZERO,
+            Node::Ins(_) | Node::Mark(_) | Node::Special(_) | Node::Adjust(_) => Dimensions::ZERO,
             // Leaders are glue: the copies are drawn when the list ships.
             Node::Leaders(l) => Dimensions::new(l.glue.width, 0, 0),
         }
@@ -1139,7 +1143,45 @@ impl HList {
     /// The rule joins the list after the dimensions are fixed, so it sticks
     /// out of the box instead of widening it, and its height and depth stay
     /// running until a renderer resolves them against the box.
-    pub fn packed_with(mut list: Vec<Node>, target: Target, overfull: Overfull) -> HList {
+    pub fn packed_with(list: Vec<Node>, target: Target, overfull: Overfull) -> HList {
+        Self::pack(list, None, target, overfull)
+    }
+
+    /// Pack a horizontal list the way `post_line_break` does (tex.web:17435):
+    /// the insertion, mark and adjustment nodes that a paragraph line holds
+    /// are moved out of the line and returned, in list order, so the caller
+    /// can append them to the vertical list right after the box
+    /// (tex.web:17415).
+    ///
+    /// A `\\vadjust` becomes a `Node::Adjust` in the line and its material
+    /// is what comes out; an insertion or a mark comes out whole.
+    pub fn packed_detaching(
+        list: Vec<Node>,
+        target: Target,
+        overfull: Overfull,
+    ) -> (HList, Vec<Node>) {
+        let mut hoisted = Vec::new();
+        let h = Self::pack(list, Some(&mut hoisted), target, overfull);
+        (h, hoisted)
+    }
+
+    fn pack(
+        mut list: Vec<Node>,
+        mut hoisted: Option<&mut Vec<Node>>,
+        target: Target,
+        overfull: Overfull,
+    ) -> HList {
+        if let Some(out) = hoisted.as_mut() {
+            let mut kept = Vec::with_capacity(list.len());
+            for node in list {
+                match node {
+                    Node::Adjust(inner) => out.extend(inner),
+                    Node::Ins(_) | Node::Mark(_) => out.push(node),
+                    other => kept.push(other),
+                }
+            }
+            list = kept;
+        }
         let t = Totals::of_hlist(&list);
         let width = match target {
             Target::Natural => clamp(t.width),

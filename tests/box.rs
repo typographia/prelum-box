@@ -137,6 +137,44 @@ fn rule_failure_an_overfull_hlist_uses_the_maximum_shrink_1() {
 }
 
 #[test]
+fn rule_success_an_hlist_moves_its_insertions_marks_and_adjustments_out() {
+    // hpack returns the insertion, mark and adjustment in list order and
+    // leaves them out of the packed box; none of them has a width.
+    let list = vec![
+        glyph(5, 0, 0),
+        Node::penalty(1),
+        Node::mark(Vec::new()),
+        Node::Adjust(vec![Node::penalty(9)]),
+        Node::penalty(2),
+    ];
+    let (h, hoisted) = HList::packed_detaching(list, Target::Natural, Overfull::default());
+    assert_eq!(h.dims.width, 5, "the material adds no width");
+    assert_eq!(
+        h.list.len(),
+        3,
+        "the glyph and the two plain penalties stay"
+    );
+    assert!(
+        matches!(&hoisted[0], Node::Mark(_)),
+        "the mark comes first: {hoisted:?}"
+    );
+    assert!(
+        matches!(&hoisted[1], Node::Penalty(9)),
+        "the adjust's material follows it: {hoisted:?}"
+    );
+}
+
+#[test]
+fn rule_failure_an_hlist_moves_its_insertions_marks_and_adjustments_out_1() {
+    // A list without that material is packed as it stands, and nothing is
+    // moved out.
+    let list = vec![glyph(5, 0, 0), Node::penalty(1)];
+    let (h, hoisted) = HList::packed_detaching(list, Target::Natural, Overfull::default());
+    assert!(hoisted.is_empty(), "{hoisted:?}");
+    assert_eq!(h.list.len(), 2);
+}
+
+#[test]
 fn rule_success_an_overfull_hlist_ends_with_the_overfull_rule() {
     // Five points of excess over the shrink, `\hfuzz` at zero and
     // `\overfullrule` at 5pt: TeX appends a rule of that width, and the box
