@@ -336,6 +336,12 @@ impl Ratio {
     /// `value * num / den`, rounded to the nearest scaled point, halves away
     /// from zero, and clamped to [MAX_DIMEN].
     pub fn apply(self, value: Scaled) -> Scaled {
+        self.apply_wide(i64::from(value))
+    }
+
+    /// The same for a value that may exceed a dimension because it is a
+    /// running total of glue.
+    fn apply_wide(self, value: i64) -> Scaled {
         if self.num == 0 || value == 0 {
             return 0;
         }
@@ -386,10 +392,12 @@ impl GlueSetting {
         ratio: Ratio::ZERO,
     };
 
-    /// The width of `glue` under this setting.
+    /// The width of `glue` under this setting, on its own.
     ///
     /// Glue of another order is not adjusted at all: a normal glue in a box
-    /// stretched at fil order keeps its natural width.
+    /// stretched at fil order keeps its natural width.  A writer that sets a
+    /// whole list must use [GlueSetting::advance] instead, because TeX rounds
+    /// the running total of the glue rather than each glue by itself.
     pub fn width(self, glue: Glue) -> Scaled {
         match self.sign {
             Sign::Normal => glue.width,
@@ -402,6 +410,53 @@ impl GlueSetting {
             _ => glue.width,
         }
     }
+
+    /// The width of `glue` as it is set in a list, given the glue before it.
+    ///
+    /// tex.web keeps the stretch it has passed in `cur_glue` and rounds the
+    /// total (`cur_g`), then advances by `width - cur_g + new cur_g`
+    /// (tex.web:12439).  Rounding the total rather than each glue is why two
+    /// equal spaces in one line can come out a unit apart, and a writer that
+    /// rounded each glue would place every character after the second space a
+    /// unit away from where TeX puts it.
+    pub fn advance(self, glue: Glue, running: &mut Running) -> Scaled {
+        match self.sign {
+            Sign::Normal => glue.width,
+            Sign::Stretching if glue.stretch_order == self.order => {
+                running.total = running.total.saturating_add(i64::from(glue.stretch));
+                let rounded = self.ratio.apply_wide(running.total);
+                let width = glue
+                    .width
+                    .saturating_add(rounded.saturating_sub(running.rounded));
+                running.rounded = rounded;
+                width
+            }
+            Sign::Shrinking if glue.shrink_order == self.order => {
+                running.total = running.total.saturating_sub(i64::from(glue.shrink));
+                let rounded = self.ratio.apply_wide(running.total);
+                let width = glue
+                    .width
+                    .saturating_add(rounded.saturating_sub(running.rounded));
+                running.rounded = rounded;
+                width
+            }
+            _ => glue.width,
+        }
+    }
+}
+
+/// The glue a list has passed so far, as tex.web accumulates it.
+///
+/// `total` is `cur_glue`, a float in tex.web, and `rounded` is `cur_g`, its
+/// value after the box's ratio.  The total is kept exact here, but it is
+/// rounded at the same points, so a line of equal spaces comes out with the
+/// same one-unit differences TeX gives.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Running {
+    /// `cur_glue`: the stretch or shrink of the glue passed so far, signed.
+    total: i64,
+    /// `cur_g`: that total after the ratio, rounded.
+    rounded: Scaled,
 }
 
 impl Default for GlueSetting {

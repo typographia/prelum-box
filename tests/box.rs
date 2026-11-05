@@ -4,7 +4,7 @@
 
 use prelum_box::{
     clamp, is_running, setting, Dimensions, Glue, GlueSetting, Glyph, HList, Node, Order, Overfull,
-    Ratio, Rule, Sign, Target, VList, MAX_DIMEN,
+    Ratio, Rule, Running, Sign, Target, VList, MAX_DIMEN,
 };
 
 /// A glyph whose metrics are given directly: packing never looks at a font.
@@ -71,6 +71,36 @@ fn rule_failure_an_hlist_stretches_to_its_target_1() {
     let h = HList::packed(vec![glyph(20, 0, 0)], Target::To(50));
     assert_eq!(h.dims.width, 50);
     assert_eq!(h.setting, GlueSetting::NORMAL);
+}
+
+#[test]
+fn rule_success_the_glue_is_rounded_as_a_running_total() {
+    // Three glues of one unit stretch in a box one unit too wide: the ratio
+    // is a third, and rounding each glue by itself would round all three to
+    // nothing.  TeX rounds the total it has passed, so the second glue gets
+    // the unit and the third goes back to nothing (tex.web:12439).
+    let g = Glue::new(0, 1, 0);
+    let h = HList::packed(
+        vec![Node::glue(g), Node::glue(g), Node::glue(g)],
+        Target::To(1),
+    );
+    assert_eq!(h.setting.ratio, Ratio::new(1, 3));
+    assert_eq!(h.setting.width(g), 0, "on its own the glue rounds away");
+    let mut running = Running::default();
+    assert_eq!(h.setting.advance(g, &mut running), 0);
+    assert_eq!(h.setting.advance(g, &mut running), 1);
+    assert_eq!(h.setting.advance(g, &mut running), 0);
+}
+
+#[test]
+fn rule_failure_the_glue_is_rounded_as_a_running_total_1() {
+    // A box that fits its contents is not adjusted at all, so the running
+    // total never moves and each glue keeps its natural width.
+    let g = Glue::new(5, 1, 0);
+    let h = HList::packed(vec![Node::glue(g)], Target::Natural);
+    assert_eq!(h.setting, GlueSetting::NORMAL);
+    let mut running = Running::default();
+    assert_eq!(h.setting.advance(g, &mut running), 5);
 }
 
 #[test]
