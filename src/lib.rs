@@ -1024,21 +1024,37 @@ pub fn vert_break(list: &[Node], height: Scaled, max_depth: Scaled) -> Split {
     }
 }
 
-/// `precedes_break` (tex.web:19011): a glue is a legal breakpoint only after
-/// a box or an explicit kern.
+/// The node type numbers of tex.web (hlist_node through unset_node).
+///
+/// TeX decides what may precede a break by comparing a node's type with
+/// `math_node` (9), so the numbers themselves are the rule and not an
+/// arbitrary label (tex.web:3109).
+fn type_code(node: &Node) -> u8 {
+    match node {
+        Node::HList(_) => 0,
+        Node::VList(_) => 1,
+        Node::Rule(_) => 2,
+        Node::Ins(_) => 3,
+        Node::Mark(_) => 4,
+        Node::Adjust(_) => 5,
+        Node::Ligature(_) => 6,
+        Node::Discretionary(_) => 7,
+        Node::Special(_) | Node::Write(_) => 8,
+        Node::Glue(_) | Node::Leaders(_) => 10,
+        Node::Kern(_) => 11,
+        Node::Penalty(_) => 12,
+        // A character never reaches a vertical list, so it can be given the
+        // type that no break may follow.
+        Node::Glyph(_) => 13,
+    }
+}
+
+/// `precedes_break` (tex.web:3109): a glue is a legal breakpoint only when
+/// the node before it has a type below `math_node`.  Boxes, rules,
+/// insertions, marks, whatsits and the rest qualify; glue, kerns and
+/// penalties do not, so two glues in a row give one breakpoint, not two.
 fn precedes_break(list: &[Node], i: usize) -> bool {
-    // Marks and insertions take no room, so they do not stop a glue from
-    // separating the box before them from the box after (tex.web:19011).
-    list[..i]
-        .iter()
-        .rev()
-        .find(|node| !matches!(node, Node::Mark(_) | Node::Ins(_)))
-        .is_some_and(|node| {
-            matches!(
-                node,
-                Node::HList(_) | Node::VList(_) | Node::Rule(_) | Node::Kern(_)
-            )
-        })
+    list[..i].last().is_some_and(|node| type_code(node) < 9)
 }
 
 /// `prune_page_top` (tex.web:18869): the material after a vertical break.
