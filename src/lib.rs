@@ -18,6 +18,9 @@
 /// A dimension in scaled points: 2^16 per point.
 pub type Scaled = i32;
 
+mod positions;
+pub use positions::visit_positions;
+
 /// The largest legal dimension, 2^30 - 1 scaled points (tex.web:8495).
 pub const MAX_DIMEN: Scaled = 1_073_741_823;
 
@@ -682,6 +685,9 @@ pub enum Node {
     /// that holds it is shipped out, and the listing shows it where it was
     /// written.
     Write(Box<Write>),
+    /// `\pdfsavepos`: a whatsit that records where it sits when the page is
+    /// shipped (pdftex.web:35229).  It writes nothing itself.
+    SavePos,
 }
 
 /// A \special: bytes for whatever reads the output file.
@@ -736,6 +742,8 @@ impl Node {
             Node::Ins(_) | Node::Mark(_) | Node::Special(_) | Node::Write(_) | Node::Adjust(_) => {
                 Dimensions::ZERO
             }
+            // A save position writes nothing and takes no room either.
+            Node::SavePos => Dimensions::ZERO,
             // Leaders are glue: the copies are drawn when the list ships.
             Node::Leaders(l) => Dimensions::new(l.glue.width, 0, 0),
         }
@@ -1094,7 +1102,7 @@ fn type_code(node: &Node) -> u8 {
         Node::Adjust(_) => 5,
         Node::Ligature(_) => 6,
         Node::Discretionary(_) => 7,
-        Node::Special(_) | Node::Write(_) => 8,
+        Node::Special(_) | Node::Write(_) | Node::SavePos => 8,
         Node::Glue(_) | Node::Leaders(_) => 10,
         Node::Kern(_) => 11,
         Node::Penalty(_) => 12,
