@@ -761,6 +761,11 @@ impl Node {
         Node::Mark(Box::new(Mark { class: 0, text }))
     }
 
+    /// `\marks<n>{...}` (etex.ch): a mark that belongs to class `n`.
+    pub fn mark_class(class: u8, text: Vec<prelum_input::Token>) -> Node {
+        Node::Mark(Box::new(Mark { class, text }))
+    }
+
     /// A penalty node.
     pub const fn penalty(value: i32) -> Node {
         Node::Penalty(value)
