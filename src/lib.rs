@@ -701,15 +701,16 @@ pub struct Special {
     pub text: Vec<u8>,
 }
 
-/// A deferred \write: the stream and the text, kept as a whatsit until the
+/// A deferred \write: the stream and the tokens, kept as a whatsit until the
 /// page that holds it is shipped out.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Write {
     /// TeX's stream number: 0 to 15 is a file, 16 the log and 17 the
     /// terminal (tex.web:24685).
     pub stream: i32,
-    /// The text, already expanded.
-    pub text: Vec<u8>,
+    /// The tokens, unexpanded: `\write` scans them as they stand and they
+    /// are expanded when the page ships (tex.web:24708, 24883).
+    pub tokens: Vec<prelum_input::Token>,
 }
 
 /// The three lists of a discretionary break.
@@ -815,8 +816,8 @@ impl Node {
 
     /// A deferred \write whatsit.
     #[must_use]
-    pub fn write(stream: i32, text: Vec<u8>) -> Node {
-        Node::Write(Box::new(Write { stream, text }))
+    pub fn write(stream: i32, tokens: Vec<prelum_input::Token>) -> Node {
+        Node::Write(Box::new(Write { stream, tokens }))
     }
 
     /// A mark node of class 0.
