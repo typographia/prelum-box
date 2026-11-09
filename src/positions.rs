@@ -62,6 +62,9 @@ fn hlist(
                 x = x.saturating_add(room);
             }
             Node::Kern(w) => x = x.saturating_add(*w),
+            // A formula's boundary takes `\mathsurround`'s room
+            // (tex.web:12401) and has no ink of its own to visit.
+            Node::Math(m) => x = x.saturating_add(m.width),
             Node::Discretionary(d) => {
                 hlist(&d.replace, x, baseline, setting, visit);
                 x = x.saturating_add(crate::HList::natural(&d.replace).width);
@@ -125,7 +128,10 @@ fn vlist(
             | Node::Special(_)
             | Node::Write(_)
             | Node::Adjust(_)
-            | Node::SavePos => {}
+            | Node::SavePos
+            // A math boundary takes `\mathsurround`'s width and nothing
+            // else, which the vertical walks do not need.
+            | Node::Math(_) => {}
         }
     }
 }

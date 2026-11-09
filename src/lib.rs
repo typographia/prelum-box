@@ -688,6 +688,19 @@ pub enum Node {
     /// `\pdfsavepos`: a whatsit that records where it sits when the page is
     /// shipped (pdftex.web:35229).  It writes nothing itself.
     SavePos,
+    /// `\mathon` or `\mathoff`: the boundary of an inline formula.  TeX
+    /// splices a formula's nodes into the paragraph between two of these
+    /// (tex.web:22462), and their width is `\mathsurround`.
+    Math(MathNode),
+}
+
+/// One end of an inline formula.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct MathNode {
+    /// True for `\mathon`, the node before the formula.
+    pub before: bool,
+    /// `\mathsurround`'s width, which the node contributes to the line.
+    pub width: Scaled,
 }
 
 /// A \special: bytes for whatever reads the output file.
@@ -745,6 +758,8 @@ impl Node {
             }
             // A save position writes nothing and takes no room either.
             Node::SavePos => Dimensions::ZERO,
+            // `\\mathsurround` is the only room a math boundary takes.
+            Node::Math(m) => Dimensions::new(m.width, 0, 0),
             // Leaders are glue: the copies are drawn when the list ships.
             Node::Leaders(l) => Dimensions::new(l.glue.width, 0, 0),
         }
@@ -1113,6 +1128,7 @@ fn type_code(node: &Node) -> u8 {
         Node::Ligature(_) => 6,
         Node::Discretionary(_) => 7,
         Node::Special(_) | Node::Write(_) | Node::SavePos => 8,
+        Node::Math(_) => 9,
         Node::Glue(_) | Node::Leaders(_) => 10,
         Node::Kern(_) => 11,
         Node::Penalty(_) => 12,
