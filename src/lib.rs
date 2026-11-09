@@ -750,6 +750,15 @@ impl Node {
         }
     }
 
+    /// Set the node's shift.  Only boxes move.
+    pub fn set_shift(&mut self, value: Scaled) {
+        match self {
+            Node::HList(b) => b.shift = value,
+            Node::VList(b) => b.shift = value,
+            _ => {}
+        }
+    }
+
     /// The node's shift.  Only boxes move.
     pub fn shift(&self) -> Scaled {
         match self {
