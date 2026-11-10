@@ -32,6 +32,27 @@ pub const MAX_DIMEN: Scaled = 1_073_741_823;
 /// the box's width, a running height its height, a running depth its depth.
 pub const NULL_DIMEN: Scaled = -1_073_741_824;
 
+/// A rule's dimensions with its running ones taken from the box that holds
+/// it (tex.web:12422 and 12598).
+///
+/// `\hrule` has a running width and `\vrule` a running height and depth,
+/// and a running dimension means "as wide as the box around me".
+#[must_use]
+pub fn resolve_rule(rule: Dimensions, inside: Dimensions) -> Dimensions {
+    let pick = |value: Scaled, of_box: Scaled| {
+        if is_running(value) {
+            of_box
+        } else {
+            value
+        }
+    };
+    Dimensions::new(
+        pick(rule.width, inside.width),
+        pick(rule.height, inside.height),
+        pick(rule.depth, inside.depth),
+    )
+}
+
 /// Whether a dimension is running rather than given.
 #[must_use]
 pub const fn is_running(dimension: Scaled) -> bool {
