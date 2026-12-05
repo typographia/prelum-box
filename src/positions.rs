@@ -75,7 +75,9 @@ fn hlist(
             | Node::Special(_)
             | Node::Write(_)
             | Node::Adjust(_)
-            | Node::SavePos => {}
+            | Node::SavePos
+            // A host's tag is a marker: visited above, it moves nothing.
+            | Node::Tag(_) => {}
         }
     }
 }
@@ -131,7 +133,8 @@ fn vlist(
             | Node::SavePos
             // A math boundary takes `\mathsurround`'s width and nothing
             // else, which the vertical walks do not need.
-            | Node::Math(_) => {}
+            | Node::Math(_)
+            | Node::Tag(_) => {}
         }
     }
 }

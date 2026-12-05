@@ -3,8 +3,8 @@
 //! Test names follow the obligations in spec/box.allium.
 
 use prelum_box::{
-    clamp, is_running, setting, Dimensions, Glue, GlueSetting, Glyph, HList, Node, Order, Overfull,
-    Ratio, Rule, Running, Sign, Target, VList, MAX_DIMEN,
+    clamp, is_running, setting, vert_break, visit_positions, Dimensions, Glue, GlueSetting, Glyph,
+    HList, Node, Order, Overfull, Ratio, Rule, Running, Sign, Target, VList, MAX_DIMEN,
 };
 
 /// A glyph whose metrics are given directly: packing never looks at a font.
@@ -599,4 +599,78 @@ fn a_vlist_width_includes_the_shift() {
     inner.shift = 5;
     let v = VList::packed(vec![Node::HList(inner)], Target::Natural, MAX_DIMEN);
     assert_eq!(v.dims.width, 15);
+}
+
+// ----------------------------------------------------------------
+// Host tags
+// ----------------------------------------------------------------
+
+#[test]
+fn a_tag_is_zero_sized_and_stays_in_its_list() {
+    let list = vec![glyph(5, 4, 1), Node::Tag(7), glyph(6, 4, 1)];
+    let natural = HList::natural(&list);
+    let (packed, hoisted) =
+        HList::packed_detaching(list, Target::Natural, Overfull::default());
+    assert_eq!(natural.width, 11);
+    assert_eq!(packed.dims.width, 11);
+    assert!(hoisted.is_empty(), "a tag is not hoisted");
+    assert_eq!(packed.list.len(), 3, "the tag stays between the glyphs");
+    assert!(matches!(&packed.list[1], Node::Tag(7)));
+    assert_eq!(Node::Tag(7).dims(), Dimensions::new(0, 0, 0));
+}
+
+#[test]
+fn visit_positions_sees_a_tag_where_it_sits() {
+    let line = HList::packed(
+        vec![glyph(4, 5, 0), Node::Tag(3), glyph(6, 5, 0)],
+        Target::Natural,
+    );
+    let body = Node::VList(VList::packed(
+        vec![Node::HList(line)],
+        Target::Natural,
+        MAX_DIMEN,
+    ));
+    let mut tags = Vec::new();
+    visit_positions(&body, &mut |node, x, y| {
+        if let Node::Tag(id) = node {
+            tags.push((*id, x, y));
+        }
+    });
+    assert_eq!(tags.len(), 1);
+    assert_eq!(tags[0].0, 3);
+    assert_eq!(tags[0].1, 4, "after the first glyph");
+    assert_eq!(tags[0].2, 5, "on the baseline");
+}
+
+#[test]
+fn a_tag_never_forces_a_page_break() {
+    // With no glue there is nothing to break at but the end, tag or no tag.
+    let first = boxed(10, 10, 0);
+    let second = boxed(10, 10, 0);
+    let plain = vec![first.clone(), second.clone()];
+    let tagged = vec![first, Node::Tag(5), second];
+    let plain_split = vert_break(&plain, 5, MAX_DIMEN);
+    let tagged_split = vert_break(&tagged, 5, MAX_DIMEN);
+    assert_eq!(plain_split.at, plain.len());
+    assert_eq!(tagged_split.at, tagged.len());
+    assert_eq!(plain_split.height, tagged_split.height);
+
+    // The same glue before the second box: both splits are the glue.
+    let at = |list: &[Node]| vert_break(list, 12, MAX_DIMEN);
+    let plain = vec![
+        boxed(10, 10, 0),
+        Node::glue(Glue::new(5, 0, 0)),
+        boxed(10, 10, 0),
+    ];
+    let tagged = vec![
+        boxed(10, 10, 0),
+        Node::Tag(5),
+        Node::glue(Glue::new(5, 0, 0)),
+        boxed(10, 10, 0),
+    ];
+    let a = at(&plain);
+    let b = at(&tagged);
+    assert_eq!(a.at, 1, "the glue");
+    assert_eq!(b.at, 2, "the same glue, one tag later");
+    assert_eq!(a.height, b.height);
 }

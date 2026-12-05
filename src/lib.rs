@@ -714,6 +714,14 @@ pub enum Node {
     /// splices a formula's nodes into the paragraph between two of these
     /// (tex.web:22462), and their width is `\mathsurround`.
     Math(MathNode),
+    /// Host metadata: a marker the engine never creates, carrying no
+    /// material.  A host that builds its own lists can interleave tags and
+    /// find its items again after line breaking; the writers skip them and
+    /// `visit_positions` visits them at their `(h, v)`.  A tag is not a
+    /// breakpoint and has no width, height or depth; a tag at the head of a
+    /// line after a break is pruned with the glue it sits in, like the
+    /// glue itself.
+    Tag(u32),
 }
 
 /// One end of an inline formula.
@@ -781,6 +789,8 @@ impl Node {
             }
             // A save position writes nothing and takes no room either.
             Node::SavePos => Dimensions::ZERO,
+            // A host's tag is a marker, not material.
+            Node::Tag(_) => Dimensions::ZERO,
             // `\\mathsurround` is the only room a math boundary takes.
             Node::Math(m) => Dimensions::new(m.width, 0, 0),
             // Leaders are glue: the copies are drawn when the list ships.
@@ -1172,7 +1182,7 @@ fn type_code(node: &Node) -> u8 {
         Node::Adjust(_) => 5,
         Node::Ligature(_) => 6,
         Node::Discretionary(_) => 7,
-        Node::Special(_) | Node::Write(_) | Node::SavePos => 8,
+        Node::Special(_) | Node::Write(_) | Node::SavePos | Node::Tag(_) => 8,
         Node::Math(_) => 9,
         Node::Glue(_) | Node::Leaders(_) => 10,
         Node::Kern(_) => 11,
@@ -1188,7 +1198,11 @@ fn type_code(node: &Node) -> u8 {
 /// insertions, marks, whatsits and the rest qualify; glue, kerns and
 /// penalties do not, so two glues in a row give one breakpoint, not two.
 fn precedes_break(list: &[Node], i: usize) -> bool {
-    list[..i].last().is_some_and(|node| type_code(node) < 9)
+    list[..i]
+        .iter()
+        .rev()
+        .find(|node| !matches!(node, Node::Tag(_)))
+        .is_some_and(|node| type_code(node) < 9)
 }
 
 /// `prune_page_top` (tex.web:18869): the material after a vertical break.
