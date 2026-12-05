@@ -662,6 +662,7 @@ pub struct Mark {
     pub class: u8,
     /// The token list the mark carries.  It has no source positions: the
     /// mark outlives the input it came from.
+    #[cfg(feature = "tex-whatsits")]
     pub text: Vec<prelum_input::Token>,
 }
 
@@ -744,6 +745,7 @@ pub struct Write {
     pub stream: i32,
     /// The tokens, unexpanded: `\write` scans them as they stand and they
     /// are expanded when the page ships (tex.web:24708, 24883).
+    #[cfg(feature = "tex-whatsits")]
     pub tokens: Vec<prelum_input::Token>,
 }
 
@@ -860,19 +862,41 @@ impl Node {
     }
 
     /// A deferred \write whatsit.
+    #[cfg(feature = "tex-whatsits")]
     #[must_use]
     pub fn write(stream: i32, tokens: Vec<prelum_input::Token>) -> Node {
         Node::Write(Box::new(Write { stream, tokens }))
     }
 
+    /// A deferred \write whatsit with no token payload.
+    #[cfg(not(feature = "tex-whatsits"))]
+    #[must_use]
+    pub fn write(stream: i32) -> Node {
+        Node::Write(Box::new(Write { stream }))
+    }
+
     /// A mark node of class 0.
+    #[cfg(feature = "tex-whatsits")]
     pub fn mark(text: Vec<prelum_input::Token>) -> Node {
         Node::Mark(Box::new(Mark { class: 0, text }))
     }
 
+    /// A mark node of class 0 with no token payload.
+    #[cfg(not(feature = "tex-whatsits"))]
+    pub fn mark() -> Node {
+        Node::Mark(Box::new(Mark { class: 0 }))
+    }
+
     /// `\marks<n>{...}` (etex.ch): a mark that belongs to class `n`.
+    #[cfg(feature = "tex-whatsits")]
     pub fn mark_class(class: u8, text: Vec<prelum_input::Token>) -> Node {
         Node::Mark(Box::new(Mark { class, text }))
+    }
+
+    /// `\marks<n>{...}` (etex.ch) with no token payload.
+    #[cfg(not(feature = "tex-whatsits"))]
+    pub fn mark_class(class: u8) -> Node {
+        Node::Mark(Box::new(Mark { class }))
     }
 
     /// A penalty node.

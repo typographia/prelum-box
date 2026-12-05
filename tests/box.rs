@@ -166,6 +166,25 @@ fn rule_failure_an_overfull_hlist_uses_the_maximum_shrink_1() {
     assert_eq!(h.setting.width(shrink), -15);
 }
 
+#[cfg(feature = "tex-whatsits")]
+fn a_mark() -> Node {
+    Node::mark(Vec::new())
+}
+
+#[cfg(not(feature = "tex-whatsits"))]
+fn a_mark() -> Node {
+    Node::mark()
+}
+
+#[cfg(not(feature = "tex-whatsits"))]
+#[test]
+fn a_payload_free_whatsit_has_no_size() {
+    let mark = Node::mark_class(2);
+    let write = Node::write(1);
+    assert_eq!(mark.dims(), Dimensions::new(0, 0, 0), "{mark:?}");
+    assert_eq!(write.dims(), Dimensions::new(0, 0, 0), "{write:?}");
+}
+
 #[test]
 fn rule_success_an_hlist_moves_its_insertions_marks_and_adjustments_out() {
     // hpack returns the insertion, mark and adjustment in list order and
@@ -173,7 +192,7 @@ fn rule_success_an_hlist_moves_its_insertions_marks_and_adjustments_out() {
     let list = vec![
         glyph(5, 0, 0),
         Node::penalty(1),
-        Node::mark(Vec::new()),
+        a_mark(),
         Node::Adjust(vec![Node::penalty(9)]),
         Node::penalty(2),
     ];

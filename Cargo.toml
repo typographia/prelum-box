@@ -10,5 +10,13 @@ rust-version.workspace = true
 [lints]
 workspace = true
 
+[features]
+# The deferred-\write and mark whatsits carry TeX tokens.  A host that only
+# needs boxes, glue and line breaking turns this off and gets the same node
+# variants without the tokenizer dependency; #3's `Node::Tag` is its
+# non-printing node.
+default = ["tex-whatsits"]
+tex-whatsits = ["dep:prelum-input"]
+
 [dependencies]
-prelum-input = { path = "../prelum-input" }
+prelum-input = { path = "../prelum-input", optional = true }
