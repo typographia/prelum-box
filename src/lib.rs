@@ -310,11 +310,14 @@ impl Sign {
     }
 }
 
-/// An exact quotient, `num / den`, with `den > 0`.
+/// The quotient `num / den`, with `den > 0`.
 ///
 /// The quotient is reduced, so two ratios that name the same number compare
-/// equal.  It is never converted to a float; [Ratio::apply] does the rounded
-/// division that TeX's 16.16 glue_set would approximate.
+/// equal.  Applying it converts to `f64` first: TeX stores `glue_set` as a
+/// `real` (`glue_ratio=real`, tex.web:2373), and `cur_g` is
+/// `round(glue_set * cur_glue)` in double precision (tex.web:12446).  An
+/// exact rational rounds a hair differently at the half-way points, which
+/// moves a glued word by one scaled point.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Ratio {
     num: i64,
@@ -357,8 +360,8 @@ impl Ratio {
         self.den
     }
 
-    /// `value * num / den`, rounded to the nearest scaled point, halves away
-    /// from zero, and clamped to [MAX_DIMEN].
+    /// `value * num / den`, rounded to the nearest scaled point, as TeX's
+    /// `round(float(glue_set) * cur_glue)` does (tex.web:12446).
     pub fn apply(self, value: Scaled) -> Scaled {
         self.apply_wide(i64::from(value))
     }
@@ -369,15 +372,20 @@ impl Ratio {
         if self.num == 0 || value == 0 {
             return 0;
         }
-        let n = value as i128 * self.num as i128;
-        let d = self.den as i128;
-        let half = d / 2;
-        let q = if n >= 0 {
-            (n + half) / d
+        // TeX clamps the product to a billion before rounding it
+        // (`vet_glue`, tex.web:12432).
+        let mut product = (self.num as f64 / self.den as f64) * value as f64;
+        if product > 1_000_000_000.0 {
+            product = 1_000_000_000.0;
+        } else if product < -1_000_000_000.0 {
+            product = -1_000_000_000.0;
+        }
+        let rounded = if product >= 0.0 {
+            (product + 0.5) as i64
         } else {
-            -((-n + half) / d)
+            (product - 0.5) as i64
         };
-        clamp(q as i64)
+        clamp(rounded)
     }
 }
 
