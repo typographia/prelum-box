@@ -1,14 +1,17 @@
 [package]
 name = "prelum-box"
 description = "L2: the box model. Nodes, dimensions and glue setting."
-version.workspace = true
-edition.workspace = true
-license.workspace = true
-repository.workspace = true
-rust-version.workspace = true
+version = "0.0.1"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/typographia/prelum-box"
+rust-version = "1.80"
 
-[lints]
-workspace = true
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
 
 [features]
 # The deferred-\write and mark whatsits carry TeX tokens.  A host that only
@@ -19,4 +22,4 @@ default = ["tex-whatsits"]
 tex-whatsits = ["dep:prelum-input"]
 
 [dependencies]
-prelum-input = { path = "../prelum-input", optional = true }
+prelum-input = { git = "https://github.com/typographia/prelum-input.git", rev = "7ec3607a8be262d1ee294f48692b84c47cfed623", optional = true }
