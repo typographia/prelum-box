@@ -576,6 +576,71 @@ impl Ligature {
     }
 }
 
+/// One glyph of a shaped run: the glyph id, the advance it takes, and where a
+/// shaper moved it from the pen position.
+///
+/// The advance already includes any kerning the shaper applied, so the sum of
+/// a run's advances is its width.  The offsets are relative to the pen and are
+/// zero for a run a shaper left alone.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct ShapedGlyph {
+    /// The glyph id in the font.
+    pub glyph: u16,
+    /// The horizontal advance, in scaled points.
+    pub advance: Scaled,
+    /// How far the shaper moved the glyph from the pen position, rightwards.
+    pub x_offset: Scaled,
+    /// How far the shaper moved the glyph from the baseline, upwards.
+    pub y_offset: Scaled,
+    /// The index of the character this glyph belongs to, in [`Word::chars`].
+    ///
+    /// One glyph can stand for several characters (`fi`) and one character can
+    /// take several glyphs, so the cluster is the only bridge between the
+    /// logical and the visual order.
+    pub cluster: u32,
+}
+
+/// A native word: a run of characters set by a shaper into glyphs
+/// (docs/12 6.2).
+///
+/// TeX's [`Glyph`] and [`Ligature`] nodes cannot hold a shaped run: one glyph
+/// may stand for several characters, one character may take several glyphs,
+/// and the visual order may differ from the logical one.  The characters are
+/// kept beside the glyphs because `\showbox` prints them and hyphenation reads
+/// them; the glyphs are what the writers draw.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Word {
+    /// The font the word was set in.
+    pub font: u16,
+    /// The characters, in logical order.
+    pub chars: Vec<u32>,
+    /// The glyphs, in visual order.
+    pub glyphs: Vec<ShapedGlyph>,
+    /// The word's metrics: the sum of the advances, and the ink's extent.
+    pub dims: Dimensions,
+    /// Whether the shaper laid the glyphs out right to left.
+    pub right_to_left: bool,
+}
+
+impl Word {
+    /// A native word of the given font, characters and glyphs.
+    pub fn new(
+        font: u16,
+        chars: Vec<u32>,
+        glyphs: Vec<ShapedGlyph>,
+        dims: Dimensions,
+        right_to_left: bool,
+    ) -> Word {
+        Word {
+            font,
+            chars,
+            glyphs,
+            dims,
+            right_to_left,
+        }
+    }
+}
+
 /// An insertion: vertical material that belongs to a page class but is not
 /// part of the page (tex.web:2966).
 ///
@@ -679,6 +744,9 @@ pub enum Node {
     Glyph(Glyph),
     /// A character made from several (tex.web:3003).
     Ligature(Ligature),
+    /// A native word whose characters a shaper turned into glyphs
+    /// (docs/12 6.2).  Built only by the `xetex` personality's word setter.
+    Word(Word),
     /// Glue.
     Glue(Glue),
     /// A kern of the given width.
@@ -778,6 +846,7 @@ impl Node {
             Node::Rule(r) => r.dims,
             Node::Glyph(g) => g.dims,
             Node::Ligature(l) => l.dims,
+            Node::Word(w) => w.dims,
             Node::Glue(g) => Dimensions::new(g.width, 0, 0),
             Node::Kern(w) => Dimensions::new(*w, 0, 0),
             Node::Penalty(_) => Dimensions::ZERO,
@@ -835,6 +904,17 @@ impl Node {
         boundaries: u8,
     ) -> Node {
         Node::Ligature(Ligature::new(font, ch, dims, components, boundaries))
+    }
+
+    /// A native word: characters a shaper turned into glyphs.
+    pub fn word(
+        font: u16,
+        chars: Vec<u32>,
+        glyphs: Vec<ShapedGlyph>,
+        dims: Dimensions,
+        right_to_left: bool,
+    ) -> Node {
+        Node::Word(Word::new(font, chars, glyphs, dims, right_to_left))
     }
 
     /// A glue node.
@@ -1189,7 +1269,7 @@ fn type_code(node: &Node) -> u8 {
         Node::Penalty(_) => 12,
         // A character never reaches a vertical list, so it can be given the
         // type that no break may follow.
-        Node::Glyph(_) => 13,
+        Node::Glyph(_) | Node::Word(_) => 13,
     }
 }
 

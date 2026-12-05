@@ -39,6 +39,7 @@ fn hlist(
         match node {
             Node::Glyph(g) => x = x.saturating_add(g.dims.width),
             Node::Ligature(l) => x = x.saturating_add(l.dims.width),
+            Node::Word(w) => x = x.saturating_add(w.dims.width),
             Node::HList(b) => {
                 // A positive shift moves the box down (tex.web:21035).
                 let at = baseline.saturating_add(b.shift);
@@ -123,6 +124,7 @@ fn vlist(
             Node::Kern(w) => y = y.saturating_add(*w),
             Node::Glyph(_)
             | Node::Ligature(_)
+            | Node::Word(_)
             | Node::Penalty(_)
             | Node::Discretionary(_)
             | Node::Ins(_)
