@@ -1302,7 +1302,18 @@ fn precedes_break(list: &[Node], i: usize) -> bool {
 /// are kept, and so is anything the engine does not recognise.
 #[must_use]
 pub fn prune_page_top(list: Vec<Node>, split_top: Glue) -> Vec<Node> {
+    prune_page_top_saving(list, split_top).0
+}
+
+/// `prune_page_top` that hands back what it removed, for e-TeX's
+/// `\savingvdiscards` and `\splitdiscards` (etex.ch:2156, 2164).
+///
+/// The removed nodes come back in list order, as TeX links them into
+/// `split_disc`; the pruned list is the first half of the pair.
+#[must_use]
+pub fn prune_page_top_saving(list: Vec<Node>, split_top: Glue) -> (Vec<Node>, Vec<Node>) {
     let mut out: Vec<Node> = Vec::with_capacity(list.len());
+    let mut removed: Vec<Node> = Vec::new();
     let mut rest = list.into_iter();
     for node in rest.by_ref() {
         match node {
@@ -1319,13 +1330,13 @@ pub fn prune_page_top(list: Vec<Node>, split_top: Glue) -> Vec<Node> {
                 }));
                 out.push(node);
                 out.extend(rest);
-                return out;
+                return (out, removed);
             }
-            Node::Glue(_) | Node::Kern(_) | Node::Penalty(_) => {}
+            Node::Glue(_) | Node::Kern(_) | Node::Penalty(_) => removed.push(node),
             other => out.push(other),
         }
     }
-    out
+    (out, removed)
 }
 
 /// The glue setting for an excess of `excess` over the natural size, given
