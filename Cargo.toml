@@ -22,4 +22,4 @@ default = ["tex-whatsits"]
 tex-whatsits = ["dep:prelum-input"]
 
 [dependencies]
-prelum-input = { git = "https://github.com/typographia/prelum-input.git", rev = "7ec3607a8be262d1ee294f48692b84c47cfed623", optional = true }
+prelum-input = { git = "https://github.com/typographia/prelum-input.git", rev = "59f74734629216738791919415d5d769e51e8777", optional = true  }
