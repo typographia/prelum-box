@@ -78,7 +78,10 @@ fn hlist(
             | Node::Adjust(_)
             | Node::SavePos
             // A host's tag is a marker: visited above, it moves nothing.
-            | Node::Tag(_) => {}
+            | Node::Tag(_)
+            // A direction directive is not material either: the writers order
+            // the runs around it, and it has no ink and no room.
+            | Node::Dir(_) => {}
         }
     }
 }
@@ -136,7 +139,8 @@ fn vlist(
             // A math boundary takes `\mathsurround`'s width and nothing
             // else, which the vertical walks do not need.
             | Node::Math(_)
-            | Node::Tag(_) => {}
+            | Node::Tag(_)
+            | Node::Dir(_) => {}
         }
     }
 }

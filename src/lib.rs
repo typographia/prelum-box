@@ -18,6 +18,7 @@
 /// A dimension in scaled points: 2^16 per point.
 pub type Scaled = i32;
 
+pub mod direction;
 mod positions;
 pub use positions::visit_positions;
 
@@ -790,6 +791,16 @@ pub enum Node {
     /// splices a formula's nodes into the paragraph between two of these
     /// (tex.web:22462), and their width is `\mathsurround`.
     Math(MathNode),
+    /// A text direction directive: e-TeX's `\beginL`, `\endL`, `\beginR`,
+    /// `\endR`, and the internal `\beginM`/`\endM` pair it puts around a
+    /// formula so hyphenation is not confused by the formula's material
+    /// (etex.ch:3838-3845).
+    ///
+    /// The node takes no room and is not a breakpoint.  It is e-TeX's
+    /// `math_node` with an LR subtype (etex.ch:3880), which is why
+    /// [`type_code`] gives it the math number: a glue after a directive is
+    /// not a legal breakpoint, exactly as after a `\mathoff`.
+    Dir(DirKind),
     /// Host metadata: a marker the engine never creates, carrying no
     /// material.  A host that builds its own lists can interleave tags and
     /// find its items again after line breaking; the writers skip them and
@@ -807,6 +818,126 @@ pub struct MathNode {
     pub before: bool,
     /// `\mathsurround`'s width, which the node contributes to the line.
     pub width: Scaled,
+}
+
+/// Which text direction directive a [`Node::Dir`] is.
+///
+/// e-TeX keeps these as `math_node` subtypes: `L_code`, `R_code` and the
+/// `begin_M_code`/`end_M_code` pair (etex.ch:279-290).  A flat enum carries
+/// the same information, and the direction of a run is the direction of its
+/// `begin` and `end` nodes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DirKind {
+    /// `\beginL`: the run from here is left-to-right.
+    BeginL,
+    /// `\endL`: the left-to-right run ends here.
+    EndL,
+    /// `\beginR`: the run from here is right-to-left.
+    BeginR,
+    /// `\endR`: the right-to-left run ends here.
+    EndR,
+    /// The internal `\beginM`: a formula starts, and the direction stack is
+    /// kept across it (etex.ch:3838).
+    BeginM,
+    /// The internal `\endM`.
+    EndM,
+}
+
+impl DirKind {
+    /// Whether the directive opens a run.
+    #[must_use]
+    pub const fn is_begin(self) -> bool {
+        matches!(self, Self::BeginL | Self::BeginR | Self::BeginM)
+    }
+
+    /// Whether the directive closes a run.
+    #[must_use]
+    pub const fn is_end(self) -> bool {
+        matches!(self, Self::EndL | Self::EndR | Self::EndM)
+    }
+
+    /// The direction the directive is about, or `None` for the formula pair,
+    /// which crosses a direction boundary rather than setting one.
+    #[must_use]
+    pub const fn direction(self) -> Option<Dir> {
+        match self {
+            Self::BeginL | Self::EndL => Some(Dir::Left),
+            Self::BeginR | Self::EndR => Some(Dir::Right),
+            Self::BeginM | Self::EndM => None,
+        }
+    }
+
+    /// The directive that closes this one, when it opens a run.
+    #[must_use]
+    pub const fn closes(self) -> Option<Self> {
+        match self {
+            Self::BeginL => Some(Self::EndL),
+            Self::BeginR => Some(Self::EndR),
+            Self::BeginM => Some(Self::EndM),
+            _ => None,
+        }
+    }
+
+    /// The byte a format file stores for the directive.  Kept beside the
+    /// enum so a new directive gets a tag in one place, not two.
+    #[must_use]
+    pub const fn code(self) -> u8 {
+        match self {
+            Self::BeginL => 0,
+            Self::EndL => 1,
+            Self::BeginR => 2,
+            Self::EndR => 3,
+            Self::BeginM => 4,
+            Self::EndM => 5,
+        }
+    }
+
+    /// The directive a format byte names, if it names one.
+    #[must_use]
+    pub const fn from_code(code: u8) -> Option<Self> {
+        Some(match code {
+            0 => Self::BeginL,
+            1 => Self::EndL,
+            2 => Self::BeginR,
+            3 => Self::EndR,
+            4 => Self::BeginM,
+            5 => Self::EndM,
+            _ => return None,
+        })
+    }
+
+    /// The name e-TeX prints for the directive.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::BeginL => "beginL",
+            Self::EndL => "endL",
+            Self::BeginR => "beginR",
+            Self::EndR => "endR",
+            Self::BeginM => "beginM",
+            Self::EndM => "endM",
+        }
+    }
+}
+
+/// A text direction (e-TeX's `left_to_right`/`right_to_left`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Dir {
+    /// Left to right, the direction of a document that says nothing.
+    Left,
+    /// Right to left.
+    Right,
+}
+
+impl Dir {
+    /// The other direction (e-TeX's `reflected`).
+    #[must_use]
+    pub const fn reflected(self) -> Dir {
+        match self {
+            Self::Left => Self::Right,
+            Self::Right => Self::Left,
+        }
+    }
 }
 
 /// A \special: bytes for whatever reads the output file.
@@ -870,6 +1001,9 @@ impl Node {
             Node::Tag(_) => Dimensions::ZERO,
             // `\\mathsurround` is the only room a math boundary takes.
             Node::Math(m) => Dimensions::new(m.width, 0, 0),
+            // A direction directive is not material: it says how the runs
+            // around it are ordered, and the writers do the ordering.
+            Node::Dir(_) => Dimensions::ZERO,
             // Leaders are glue: the copies are drawn when the list ships.
             Node::Leaders(l) => Dimensions::new(l.glue.width, 0, 0),
         }
@@ -1271,7 +1405,10 @@ fn type_code(node: &Node) -> u8 {
         Node::Ligature(_) => 6,
         Node::Discretionary(_) => 7,
         Node::Special(_) | Node::Write(_) | Node::SavePos | Node::Tag(_) => 8,
-        Node::Math(_) => 9,
+        // e-TeX makes a direction directive a `math_node` with an LR subtype
+        // (etex.ch:3880), so it has the math number here: a glue after it is
+        // not a legal breakpoint, which is what the line breaker reads.
+        Node::Math(_) | Node::Dir(_) => 9,
         Node::Glue(_) | Node::Leaders(_) => 10,
         Node::Kern(_) => 11,
         Node::Penalty(_) => 12,
@@ -1412,6 +1549,29 @@ pub struct HList {
     pub shift: Scaled,
     /// How the glue is adjusted when the box is rendered.
     pub setting: GlueSetting,
+}
+
+/// The totals `hpack` works with, exposed so the paragraph builder can make
+/// TeX's overfull/underfull decision and name the amount (tex.web:12912).
+#[derive(Clone, Copy, Debug)]
+pub struct HListTotals {
+    /// The natural width, before any glue setting.
+    pub width: i64,
+    /// Stretch by order: normal, fil, fill, filll.
+    pub stretch: [i64; 4],
+    /// Shrink by order.
+    pub shrink: [i64; 4],
+}
+
+/// The totals of a horizontal list, as `hpack` computes them.
+#[must_use]
+pub fn hlist_totals(list: &[Node]) -> HListTotals {
+    let totals = Totals::of_hlist(list);
+    HListTotals {
+        width: totals.width,
+        stretch: totals.stretch,
+        shrink: totals.shrink,
+    }
 }
 
 impl HList {
