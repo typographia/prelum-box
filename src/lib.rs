@@ -375,12 +375,8 @@ impl Ratio {
         }
         // TeX clamps the product to a billion before rounding it
         // (`vet_glue`, tex.web:12432).
-        let mut product = (self.num as f64 / self.den as f64) * value as f64;
-        if product > 1_000_000_000.0 {
-            product = 1_000_000_000.0;
-        } else if product < -1_000_000_000.0 {
-            product = -1_000_000_000.0;
-        }
+        let product = ((self.num as f64 / self.den as f64) * value as f64)
+            .clamp(-1_000_000_000.0, 1_000_000_000.0);
         let rounded = if product >= 0.0 {
             (product + 0.5) as i64
         } else {
@@ -729,15 +725,25 @@ pub struct Leaders {
 ///
 /// The text is a token list, not a box: it is never set, only handed to the
 /// output routine through \botmark and its companions.  Plain TeX has one
-/// class of mark, 0.
+/// class of mark, 0; e-TeX's `\marks<n>` adds classes up to 32767
+/// (etex.ch:5440).
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Mark {
     /// The mark class, 0 for plain TeX's \mark.
-    pub class: u8,
+    pub class: u16,
     /// The token list the mark carries.  It has no source positions: the
     /// mark outlives the input it came from.
     #[cfg(feature = "tex-whatsits")]
     pub text: Vec<prelum_input::Token>,
+}
+
+impl Mark {
+    /// The mark class, 0 for plain TeX's `\mark` and up to 32767 for
+    /// e-TeX's `\marks<n>` (etex.ch:5440).
+    #[must_use]
+    pub const fn class(&self) -> u16 {
+        self.class
+    }
 }
 
 /// One node of a list.
@@ -1121,13 +1127,13 @@ impl Node {
 
     /// `\marks<n>{...}` (etex.ch): a mark that belongs to class `n`.
     #[cfg(feature = "tex-whatsits")]
-    pub fn mark_class(class: u8, text: Vec<prelum_input::Token>) -> Node {
+    pub fn mark_class(class: u16, text: Vec<prelum_input::Token>) -> Node {
         Node::Mark(Box::new(Mark { class, text }))
     }
 
     /// `\marks<n>{...}` (etex.ch) with no token payload.
     #[cfg(not(feature = "tex-whatsits"))]
-    pub fn mark_class(class: u8) -> Node {
+    pub fn mark_class(class: u16) -> Node {
         Node::Mark(Box::new(Mark { class }))
     }
 

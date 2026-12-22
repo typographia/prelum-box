@@ -674,3 +674,11 @@ fn a_tag_never_forces_a_page_break() {
     assert_eq!(b.at, 2, "the same glue, one tag later");
     assert_eq!(a.height, b.height);
 }
+
+#[test]
+fn rule_success_a_glue_ratio_is_clamped_to_a_billion_before_rounding() {
+    use prelum_box::Ratio;
+    assert_eq!(Ratio::ONE.apply(i32::MAX), 1_000_000_000);
+    assert_eq!(Ratio::ONE.apply(i32::MIN), -1_000_000_000);
+    assert_eq!(Ratio::new(-1, 1).apply(10), -10);
+}
