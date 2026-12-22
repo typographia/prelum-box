@@ -746,6 +746,23 @@ impl Mark {
     }
 }
 
+/// Internal tag values carried immediately before a kern node to keep the
+/// TeX/pdfTeX kern subtype through layout.  They are metadata, not material:
+/// layout ignores them and the writers never draw them.
+pub const KERN_TAG_EXPLICIT: u32 = 0x4b45_0001;
+pub const KERN_TAG_ACCENT: u32 = 0x4b45_0002;
+/// Tags before the pair of nodes that stand for pdfTeX's `margin_kern_node`:
+/// `\kern` with the protrusion amount at a line's left or right margin
+/// (`pdftex.web:3772`, `new_margin_kern`).
+pub const KERN_TAG_LEFT_MARGIN: u32 = 0x4b45_0004;
+pub const KERN_TAG_RIGHT_MARGIN: u32 = 0x4b45_0005;
+
+/// Whether `tag` marks one of the two margin protrusion kerns.
+#[must_use]
+pub const fn is_margin_kern_tag(tag: u32) -> bool {
+    tag == KERN_TAG_LEFT_MARGIN || tag == KERN_TAG_RIGHT_MARGIN
+}
+
 /// One node of a list.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Node {
