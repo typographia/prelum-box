@@ -764,6 +764,42 @@ pub const fn is_margin_kern_tag(tag: u32) -> bool {
     tag == KERN_TAG_LEFT_MARGIN || tag == KERN_TAG_RIGHT_MARGIN
 }
 
+/// Whether `tag` is one of the reserved kern-subtype tags.  A `Node::Kern`
+/// without one of these immediately before it is TeX's `normal` kern.
+#[must_use]
+pub const fn is_kern_tag(tag: u32) -> bool {
+    tag == KERN_TAG_EXPLICIT || tag == KERN_TAG_ACCENT || is_margin_kern_tag(tag)
+}
+
+/// The reserved kern-subtype tag immediately before the kern at `index`.
+///
+/// Tags are metadata rather than list material, so the adjacency check keeps
+/// an unrelated tag (a language marker, a test marker) from changing a kern's
+/// subtype.
+#[must_use]
+pub fn kern_tag_at(list: &[Node], index: usize) -> Option<u32> {
+    let Some(Node::Kern(_)) = list.get(index) else {
+        return None;
+    };
+    let Some(Node::Tag(tag)) = index.checked_sub(1).and_then(|i| list.get(i)) else {
+        return None;
+    };
+    is_kern_tag(*tag).then_some(*tag)
+}
+
+/// Whether the node at `index` is an explicit kern: `\kern` or `\/`.
+#[must_use]
+pub fn is_explicit_kern(list: &[Node], index: usize) -> bool {
+    kern_tag_at(list, index) == Some(KERN_TAG_EXPLICIT)
+}
+
+/// Whether the node at `index` is a normal (font-program) kern, the only
+/// kern subtype TeX lets a hyphenated word contain.
+#[must_use]
+pub fn is_normal_kern(list: &[Node], index: usize) -> bool {
+    matches!(list.get(index), Some(Node::Kern(_))) && kern_tag_at(list, index).is_none()
+}
+
 /// One node of a list.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Node {

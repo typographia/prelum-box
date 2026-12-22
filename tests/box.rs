@@ -3,8 +3,10 @@
 //! Test names follow the obligations in spec/box.allium.
 
 use prelum_box::{
-    clamp, is_running, setting, vert_break, visit_positions, Dimensions, Glue, GlueSetting, Glyph,
-    HList, Node, Order, Overfull, Ratio, Rule, Running, Sign, Target, VList, MAX_DIMEN,
+    clamp, is_explicit_kern, is_kern_tag, is_normal_kern, is_running, kern_tag_at, setting,
+    vert_break, visit_positions, Dimensions, Glue, GlueSetting, Glyph, HList, Node, Order,
+    Overfull, Ratio, Rule, Running, Sign, Target, VList, KERN_TAG_ACCENT, KERN_TAG_EXPLICIT,
+    KERN_TAG_LEFT_MARGIN, MAX_DIMEN,
 };
 
 /// A glyph whose metrics are given directly: packing never looks at a font.
@@ -640,6 +642,35 @@ fn visit_positions_sees_a_tag_where_it_sits() {
     assert_eq!(tags[0].0, 3);
     assert_eq!(tags[0].1, 4, "after the first glyph");
     assert_eq!(tags[0].2, 5, "on the baseline");
+}
+
+#[test]
+fn kern_subtype_tags_classify_kerns_and_ignore_unrelated_tags() {
+    let normal = vec![Node::kern(1)];
+    assert!(is_normal_kern(&normal, 0));
+    assert!(!is_explicit_kern(&normal, 0));
+    assert_eq!(kern_tag_at(&normal, 0), None);
+
+    let explicit = vec![Node::Tag(KERN_TAG_EXPLICIT), Node::kern(1)];
+    assert!(is_explicit_kern(&explicit, 1));
+    assert!(!is_normal_kern(&explicit, 1));
+    assert_eq!(kern_tag_at(&explicit, 1), Some(KERN_TAG_EXPLICIT));
+
+    let accent = vec![Node::Tag(KERN_TAG_ACCENT), Node::kern(1)];
+    assert!(!is_explicit_kern(&accent, 1));
+    assert!(!is_normal_kern(&accent, 1));
+    assert_eq!(kern_tag_at(&accent, 1), Some(KERN_TAG_ACCENT));
+
+    // A generic tag is not a kern subtype tag, and a non-kern neighbour
+    // cannot borrow the tag's spelling.
+    let unrelated = vec![Node::Tag(7), Node::kern(1)];
+    assert!(is_normal_kern(&unrelated, 1));
+    assert_eq!(kern_tag_at(&unrelated, 1), None);
+    let glyph = vec![Node::Tag(KERN_TAG_EXPLICIT), glyph(5, 0, 0)];
+    assert_eq!(kern_tag_at(&glyph, 1), None);
+    assert!(is_kern_tag(KERN_TAG_EXPLICIT));
+    assert!(is_kern_tag(KERN_TAG_LEFT_MARGIN));
+    assert!(!is_kern_tag(7));
 }
 
 #[test]
