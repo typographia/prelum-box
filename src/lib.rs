@@ -19,6 +19,7 @@
 pub type Scaled = i32;
 
 pub mod direction;
+pub mod pdf_whatsit;
 mod positions;
 pub use positions::visit_positions;
 
