@@ -336,15 +336,16 @@ fn rule_success_a_glue_of_another_order_is_not_adjusted() {
 
 #[test]
 fn rule_failure_a_glue_of_another_order_is_not_adjusted_1() {
-    // Shrinking starts at normal even though fil shrink is present.
+    // Shrinking also chooses the highest order present: fil wins over the
+    // normal shrink, and the normal glue keeps its natural width.
     let normal = Glue::new(10, 0, 5);
     let fil = Glue::new(10, 0, 20).with_shrink_order(Order::Fil);
     let list = vec![Node::glue(normal), Node::glue(fil)];
     let h = HList::packed(list, Target::To(15));
-    assert_eq!(h.setting.order, Order::Normal);
-    assert_eq!(h.setting.ratio, Ratio::new(1, 1));
-    assert_eq!(h.setting.width(normal), 5);
-    assert_eq!(h.setting.width(fil), 10);
+    assert_eq!(h.setting.order, Order::Fil);
+    assert_eq!(h.setting.ratio, Ratio::new(1, 4));
+    assert_eq!(h.setting.width(normal), 10);
+    assert_eq!(h.setting.width(fil), 5);
 }
 
 #[test]

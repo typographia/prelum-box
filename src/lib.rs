@@ -1539,9 +1539,9 @@ pub fn prune_page_top_saving(list: Vec<Node>, split_top: Glue) -> (Vec<Node>, Ve
 /// The glue setting for an excess of `excess` over the natural size, given
 /// the four stretch and four shrink totals (tex.web:13052).
 ///
-/// Stretching picks the highest order of infinity present; shrinking picks
-/// normal first, then fil, fill and filll.  The ratio is the excess over the
-/// total of the chosen order.  It is signed: a total stretch that is negative,
+/// Stretching and shrinking both pick the highest order of infinity present
+/// (filll first, normal last; tex.web:13060,13126).  The ratio is the excess
+/// over the total of the chosen order.  It is signed: a total stretch that is negative,
 /// as `plus -1bp` gives, makes the ratio negative and the glue moves the
 /// other way, which is how `\hbox spread2pt{\hskip0pt plus-1bp}` reaches its
 /// target (tex.web:13048).  When there is no glue of the chosen order the
@@ -1572,6 +1572,7 @@ pub fn setting(excess: i64, stretch: [i64; 4], shrink: [i64; 4]) -> GlueSetting 
     } else {
         let order = Order::ALL
             .iter()
+            .rev()
             .copied()
             .find(|o| shrink[o.index()] != 0)
             .unwrap_or(Order::Normal);
