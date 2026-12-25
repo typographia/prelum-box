@@ -1033,6 +1033,11 @@ pub struct Discretionary {
     pub post: Vec<Node>,
     /// The material used when the break is not taken.
     pub replace: Vec<Node>,
+    /// `replace_count` (tex.web:3058): how many following nodes the
+    /// discretionary replaces.  A built line moves those nodes out as
+    /// siblings, so their width is counted once while the count still prints
+    /// as `replacing N`.
+    pub replace_count: u32,
 }
 
 impl Node {
@@ -1136,7 +1141,26 @@ impl Node {
 
     /// A discretionary break.
     pub fn disc(pre: Vec<Node>, post: Vec<Node>, replace: Vec<Node>) -> Node {
-        Node::Discretionary(Box::new(Discretionary { pre, post, replace }))
+        let replace_count = u32::try_from(replace.len()).unwrap_or(u32::MAX);
+        Node::Discretionary(Box::new(Discretionary {
+            pre,
+            post,
+            replace,
+            replace_count,
+        }))
+    }
+
+    /// A discretionary whose replacement material has already been moved to
+    /// the following siblings; `replace_count` is what TeX records on the
+    /// node itself.
+    #[must_use]
+    pub fn disc_with_count(pre: Vec<Node>, post: Vec<Node>, replace_count: u32) -> Node {
+        Node::Discretionary(Box::new(Discretionary {
+            pre,
+            post,
+            replace: Vec::new(),
+            replace_count,
+        }))
     }
 
     /// A leaders node.
@@ -1303,12 +1327,15 @@ impl Totals {
 }
 
 /// Where a vertical list breaks (vert_break, tex.web:18914).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Split {
     /// The index of the node that starts the remainder.
     pub at: usize,
     /// The natural height plus depth of the material before the break.
     pub height: Scaled,
+    /// Glue nodes met with an infinite shrink order; TeX makes them finite
+    /// and reports the shrinkage (tex.web:19020).
+    pub infinite_shrink: Vec<usize>,
 }
 
 /// `vert_break` (tex.web:18914): the best place to break a vertical list so
@@ -1324,11 +1351,6 @@ pub struct Split {
 /// The height returned is `cur_height + prev_dp` at the break, which is the
 /// natural size of the box the break would make; the page builder needs it to
 /// know how much room the split-off material takes.
-///
-/// Not modelled: TeX reports infinitely shrinkable glue in a splittable list
-/// and makes its order normal (tex.web:19017).  The amount is counted here
-/// either way, which is what the correction leaves behind, but the node keeps
-/// its order.
 #[must_use]
 pub fn vert_break(list: &[Node], height: Scaled, max_depth: Scaled) -> Split {
     /// A break that cannot be taken (awful_bad).
@@ -1350,7 +1372,9 @@ pub fn vert_break(list: &[Node], height: Scaled, max_depth: Scaled) -> Split {
     let mut best = Split {
         at: list.len(),
         height: 0,
+        infinite_shrink: Vec::new(),
     };
+    let mut infinite_shrink = Vec::new();
 
     let mut i = 0;
     loop {
@@ -1416,9 +1440,11 @@ pub fn vert_break(list: &[Node], height: Scaled, max_depth: Scaled) -> Split {
                     best = Split {
                         at: i,
                         height: clamp(cur + prev_dp),
+                        infinite_shrink: infinite_shrink.clone(),
                     };
                 }
                 if cost == AWFUL_BAD || pi <= EJECT_PENALTY {
+                    best.infinite_shrink = infinite_shrink;
                     return best;
                 }
             }
@@ -1427,6 +1453,9 @@ pub fn vert_break(list: &[Node], height: Scaled, max_depth: Scaled) -> Split {
         if measure {
             match &list[i] {
                 Node::Glue(g) => {
+                    if g.shrink_order != Order::Normal && g.shrink != 0 {
+                        infinite_shrink.push(i);
+                    }
                     stretch[g.stretch_order.index()] += i64::from(g.stretch);
                     shrink += i64::from(g.shrink);
                     cur += prev_dp + i64::from(g.width);
@@ -1443,6 +1472,7 @@ pub fn vert_break(list: &[Node], height: Scaled, max_depth: Scaled) -> Split {
             prev_dp = d;
         }
         if i == list.len() {
+            best.infinite_shrink = infinite_shrink;
             return best;
         }
         i += 1;
@@ -1630,6 +1660,35 @@ pub fn hlist_totals(list: &[Node]) -> HListTotals {
     let totals = Totals::of_hlist(list);
     HListTotals {
         width: totals.width,
+        stretch: totals.stretch,
+        shrink: totals.shrink,
+    }
+}
+
+/// The totals of a vertical list, as `vpackage` computes them, exposed for
+/// the interpreter's underfull/overfull vertical box report.
+#[derive(Clone, Copy, Debug)]
+pub struct VListTotals {
+    /// Natural width before clamping.
+    pub width: i64,
+    /// Height before the last depth and `\maxdepth` are folded in.
+    pub height: i64,
+    /// Depth of the final box or glue.
+    pub depth: i64,
+    /// Stretch by order: normal, fil, fill, filll.
+    pub stretch: [i64; 4],
+    /// Shrink by order.
+    pub shrink: [i64; 4],
+}
+
+/// The totals of a vertical list, as `vpackage` computes them.
+#[must_use]
+pub fn vlist_totals(list: &[Node]) -> VListTotals {
+    let totals = Totals::of_vlist(list);
+    VListTotals {
+        width: totals.width,
+        height: totals.height,
+        depth: totals.depth,
         stretch: totals.stretch,
         shrink: totals.shrink,
     }
