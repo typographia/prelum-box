@@ -513,6 +513,8 @@ pub enum Target {
 pub struct Rule {
     /// The rectangle's dimensions.
     pub dims: Dimensions,
+    /// LuaTeX's `empty_rule` subtype: takes space but is never drawn.
+    pub empty: bool,
 }
 
 impl Rule {
@@ -520,6 +522,15 @@ impl Rule {
     pub const fn new(width: Scaled, height: Scaled, depth: Scaled) -> Rule {
         Rule {
             dims: Dimensions::new(width, height, depth),
+            empty: false,
+        }
+    }
+
+    /// An invisible rule of the given dimensions (`\nohrule`, `\novrule`).
+    pub const fn empty(width: Scaled, height: Scaled, depth: Scaled) -> Rule {
+        Rule {
+            dims: Dimensions::new(width, height, depth),
+            empty: true,
         }
     }
 }
@@ -703,6 +714,9 @@ pub enum LeaderKind {
     /// `\xleaders`: the leftover space is divided into equal gaps, one
     /// between each pair of copies and half a gap at each end.
     Expanded,
+    /// LuaTeX's `\gleaders`: copies align to the page reference point
+    /// instead of the start of the glue.
+    Global,
 }
 
 /// A glue whose space is filled with copies of a box or rule
@@ -1038,6 +1052,10 @@ pub struct Discretionary {
     /// siblings, so their width is counted once while the count still prints
     /// as `replacing N`.
     pub replace_count: u32,
+    /// A fixed break penalty for LuaTeX's explicit/automatic discretionary
+    /// nodes; `None` selects the ordinary `\hyphenpenalty`/`\exhyphenpenalty`
+    /// rule from whether `pre` has material.
+    pub penalty: Option<i32>,
 }
 
 impl Node {
@@ -1074,6 +1092,17 @@ impl Node {
         }
     }
 
+    /// Replace a box's dimensions (LuaTeX's `\useboxresource` does this for
+    /// the placed copy of a saved form).
+    pub fn set_box_dims(&mut self, dims: Dimensions) {
+        match self {
+            Node::HList(b) => b.dims = dims,
+            Node::VList(b) => b.dims = dims,
+            Node::Rule(r) => r.dims = dims,
+            _ => {}
+        }
+    }
+
     /// Set the node's shift.  Only boxes move.
     pub fn set_shift(&mut self, value: Scaled) {
         match self {
@@ -1095,6 +1124,12 @@ impl Node {
     /// A rule node.
     pub const fn rule(width: Scaled, height: Scaled, depth: Scaled) -> Node {
         Node::Rule(Rule::new(width, height, depth))
+    }
+
+    /// An invisible rule that takes space but draws nothing.
+    #[must_use]
+    pub const fn empty_rule(width: Scaled, height: Scaled, depth: Scaled) -> Node {
+        Node::Rule(Rule::empty(width, height, depth))
     }
 
     /// A glyph node with resolved metrics.
@@ -1147,6 +1182,7 @@ impl Node {
             post,
             replace,
             replace_count,
+            penalty: None,
         }))
     }
 
@@ -1160,6 +1196,26 @@ impl Node {
             post,
             replace: Vec::new(),
             replace_count,
+            penalty: None,
+        }))
+    }
+
+    /// A discretionary with a fixed penalty (LuaTeX's explicit and automatic
+    /// discretionary nodes).
+    #[must_use]
+    pub fn disc_penalized(
+        pre: Vec<Node>,
+        post: Vec<Node>,
+        replace: Vec<Node>,
+        penalty: i32,
+    ) -> Node {
+        let replace_count = u32::try_from(replace.len()).unwrap_or(u32::MAX);
+        Node::Discretionary(Box::new(Discretionary {
+            pre,
+            post,
+            replace,
+            replace_count,
+            penalty: Some(penalty),
         }))
     }
 
@@ -1776,6 +1832,7 @@ impl HList {
         {
             list.push(Node::Rule(Rule {
                 dims: Dimensions::new(overfull.rule, NULL_DIMEN, NULL_DIMEN),
+                empty: false,
             }));
         }
         HList {
