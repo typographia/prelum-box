@@ -771,6 +771,12 @@ pub const KERN_TAG_ACCENT: u32 = 0x4b45_0002;
 /// (`pdftex.web:3772`, `new_margin_kern`).
 pub const KERN_TAG_LEFT_MARGIN: u32 = 0x4b45_0004;
 pub const KERN_TAG_RIGHT_MARGIN: u32 = 0x4b45_0005;
+/// Marks the place of a LuaTeX ghost glyph while the paragraph is still
+/// being built; it is stripped before a box is packed.
+pub const GHOST_TAG: u32 = 0x4748_0001;
+/// Marks a saved box placed by LuaTeX's `\useboxresource`; a backend may
+/// draw it as one reusable form object instead of inline material.
+pub const BOX_RESOURCE_TAG: u32 = 0x424f_5801;
 
 /// Whether `tag` marks one of the two margin protrusion kerns.
 #[must_use]
