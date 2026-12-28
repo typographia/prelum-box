@@ -17,10 +17,21 @@ use crate::{GlueSetting, Node, Running, Scaled};
 /// The walk matches the DVI writer's, including the running total the glue
 /// of a list is rounded with (tex.web:12439).
 pub fn visit_positions(page: &Node, visit: &mut impl FnMut(&Node, Scaled, Scaled)) {
+    visit_positions_with_context(page, &mut |node, x, y, _| visit(node, x, y));
+}
+
+/// Like [`visit_positions`], also telling the visitor whether the node sits
+/// inside a replicated leader box.  `out_what` ignores `\write`, `\openout`
+/// and `\closeout` there (tex.web:24914), because the number of leader
+/// copies is not guaranteed across implementations.
+pub fn visit_positions_with_context(
+    page: &Node,
+    visit: &mut impl FnMut(&Node, Scaled, Scaled, bool),
+) {
     match page {
-        Node::VList(b) => vlist(&b.list, 0, 0, b.setting, visit),
-        Node::HList(b) => hlist(&b.list, 0, b.dims.height, b.setting, visit),
-        node => visit(node, 0, 0),
+        Node::VList(b) => vlist(&b.list, 0, 0, b.setting, false, visit),
+        Node::HList(b) => hlist(&b.list, 0, b.dims.height, b.setting, false, visit),
+        node => visit(node, 0, 0, false),
     }
 }
 
@@ -30,12 +41,13 @@ fn hlist(
     x: Scaled,
     baseline: Scaled,
     setting: GlueSetting,
-    visit: &mut impl FnMut(&Node, Scaled, Scaled),
+    in_leaders: bool,
+    visit: &mut impl FnMut(&Node, Scaled, Scaled, bool),
 ) {
     let mut x = x;
     let mut running = Running::default();
     for node in list {
-        visit(node, x, baseline);
+        visit(node, x, baseline, in_leaders);
         match node {
             Node::Glyph(g) => x = x.saturating_add(g.dims.width),
             Node::Ligature(l) => x = x.saturating_add(l.dims.width),
@@ -43,14 +55,14 @@ fn hlist(
             Node::HList(b) => {
                 // A positive shift moves the box down (tex.web:21035).
                 let at = baseline.saturating_add(b.shift);
-                hlist(&b.list, x, at, b.setting, visit);
+                hlist(&b.list, x, at, b.setting, in_leaders, visit);
                 x = x.saturating_add(b.dims.width);
             }
             Node::VList(b) => {
                 let top = baseline
                     .saturating_add(b.shift)
                     .saturating_sub(b.dims.height);
-                vlist(&b.list, x, top, b.setting, visit);
+                vlist(&b.list, x, top, b.setting, in_leaders, visit);
                 x = x.saturating_add(b.dims.width);
             }
             Node::Rule(r) => x = x.saturating_add(r.dims.width),
@@ -59,7 +71,7 @@ fn hlist(
                 let room = setting.advance(l.glue, &mut running);
                 // The copies repeat, so the first one is the position the
                 // walk can give; a save inside a leader has no single home.
-                hlist(std::slice::from_ref(&l.leader), x, baseline, setting, visit);
+                hlist(std::slice::from_ref(&l.leader), x, baseline, setting, true, visit);
                 x = x.saturating_add(room);
             }
             Node::Kern(w) => x = x.saturating_add(*w),
@@ -67,7 +79,7 @@ fn hlist(
             // (tex.web:12401) and has no ink of its own to visit.
             Node::Math(m) => x = x.saturating_add(m.width),
             Node::Discretionary(d) => {
-                hlist(&d.replace, x, baseline, setting, visit);
+                hlist(&d.replace, x, baseline, setting, in_leaders, visit);
                 x = x.saturating_add(crate::HList::natural(&d.replace).width);
             }
             Node::Penalty(_)
@@ -92,12 +104,13 @@ fn vlist(
     x: Scaled,
     top: Scaled,
     setting: GlueSetting,
-    visit: &mut impl FnMut(&Node, Scaled, Scaled),
+    in_leaders: bool,
+    visit: &mut impl FnMut(&Node, Scaled, Scaled, bool),
 ) {
     let mut y = top;
     let mut running = Running::default();
     for node in list {
-        visit(node, x, y);
+        visit(node, x, y, in_leaders);
         match node {
             Node::HList(b) => {
                 let left = x.saturating_add(b.shift);
@@ -106,13 +119,14 @@ fn vlist(
                     left,
                     y.saturating_add(b.dims.height),
                     b.setting,
+                    in_leaders,
                     visit,
                 );
                 y = y.saturating_add(b.dims.height).saturating_add(b.dims.depth);
             }
             Node::VList(b) => {
                 let left = x.saturating_add(b.shift);
-                vlist(&b.list, left, y, b.setting, visit);
+                vlist(&b.list, left, y, b.setting, in_leaders, visit);
                 y = y.saturating_add(b.dims.height).saturating_add(b.dims.depth);
             }
             Node::Rule(r) => {
@@ -121,7 +135,7 @@ fn vlist(
             Node::Glue(g) => y = y.saturating_add(setting.advance(*g, &mut running)),
             Node::Leaders(l) => {
                 let room = setting.advance(l.glue, &mut running);
-                vlist(std::slice::from_ref(&l.leader), x, y, setting, visit);
+                vlist(std::slice::from_ref(&l.leader), x, y, setting, true, visit);
                 y = y.saturating_add(room);
             }
             Node::Kern(w) => y = y.saturating_add(*w),

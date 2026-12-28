@@ -21,7 +21,7 @@ pub type Scaled = i32;
 pub mod direction;
 pub mod pdf_whatsit;
 mod positions;
-pub use positions::visit_positions;
+pub use positions::{visit_positions, visit_positions_with_context};
 
 /// The largest legal dimension, 2^30 - 1 scaled points (tex.web:8495).
 pub const MAX_DIMEN: Scaled = 1_073_741_823;
