@@ -8,6 +8,8 @@
 /// Marker bytes at the start of every internal PDF whatsit.
 pub const PREFIX: &[u8] = b"\0prelum-pdf\0";
 
+use crate::{Glue, Order};
+
 /// The action a `\pdfcolorstack` whatsit performs.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ColorStackCommand {
@@ -69,6 +71,7 @@ pub enum PdfExtension {
     SnapRefPoint,
     SnapYComp(i32),
     EndThread,
+    SnapY(Glue),
 }
 
 /// A decoded internal PDF whatsit.
@@ -85,6 +88,12 @@ pub enum PdfWhat<'a> {
     },
     Dest(&'a [u8]),
     Extension(PdfExtension),
+    RefObj(&'a [u8]),
+    Thread {
+        start: bool,
+        named: bool,
+        id: &'a [u8],
+    },
 }
 
 /// Encode `\pdfsave`.
@@ -143,6 +152,25 @@ pub fn dest(descriptor: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Encode `\pdfrefobj` with the body of the object it references.
+#[must_use]
+pub fn ref_obj(data: &[u8]) -> Vec<u8> {
+    let mut out = PREFIX.to_vec();
+    out.push(b'O');
+    out.extend_from_slice(data);
+    out
+}
+
+/// Encode `\pdfthread`/`\pdfstartthread` with its optional identifier.
+#[must_use]
+pub fn thread(start: bool, named: bool, id: &[u8]) -> Vec<u8> {
+    let mut out = PREFIX.to_vec();
+    out.push(b'T');
+    out.push(u8::from(start) | (u8::from(named) << 1));
+    out.extend_from_slice(id);
+    out
+}
+
 /// Encode one of pdfTeX's extension whatsits (`pdftex.web:35177-35447`).
 #[must_use]
 pub fn extension(extension: PdfExtension) -> Vec<u8> {
@@ -157,10 +185,19 @@ pub fn extension(extension: PdfExtension) -> Vec<u8> {
         PdfExtension::SnapRefPoint => 5,
         PdfExtension::SnapYComp(_) => 6,
         PdfExtension::EndThread => 7,
+        PdfExtension::SnapY(_) => 8,
     };
     out.push(kind);
-    if let PdfExtension::SnapYComp(ratio) = extension {
-        out.extend_from_slice(&ratio.to_le_bytes());
+    match extension {
+        PdfExtension::SnapYComp(ratio) => out.extend_from_slice(&ratio.to_le_bytes()),
+        PdfExtension::SnapY(glue) => {
+            out.extend_from_slice(&glue.width.to_le_bytes());
+            out.extend_from_slice(&glue.stretch.to_le_bytes());
+            out.extend_from_slice(&glue.shrink.to_le_bytes());
+            out.push(glue.stretch_order.index() as u8);
+            out.push(glue.shrink_order.index() as u8);
+        }
+        _ => {}
     }
     out
 }
@@ -213,9 +250,41 @@ pub fn decode(bytes: &[u8]) -> Option<PdfWhat<'_>> {
                     PdfExtension::SnapYComp(i32::from_le_bytes(bytes))
                 }
                 7 if payload.is_empty() => PdfExtension::EndThread,
+                8 => {
+                    if payload.len() != 14 {
+                        return None;
+                    }
+                    let width = i32::from_le_bytes(payload[0..4].try_into().ok()?);
+                    let stretch = i32::from_le_bytes(payload[4..8].try_into().ok()?);
+                    let shrink = i32::from_le_bytes(payload[8..12].try_into().ok()?);
+                    let stretch_order =
+                        *Order::ALL.get(usize::from(payload[12]))?;
+                    let shrink_order =
+                        *Order::ALL.get(usize::from(payload[13]))?;
+                    PdfExtension::SnapY(Glue {
+                        width,
+                        stretch,
+                        shrink,
+                        stretch_order,
+                        shrink_order,
+                        name: None,
+                    })
+                }
                 _ => return None,
             };
             Some(PdfWhat::Extension(extension))
+        }
+        b'O' => Some(PdfWhat::RefObj(rest)),
+        b'T' => {
+            let (&flags, id) = rest.split_first()?;
+            if flags & !0b11 != 0 {
+                return None;
+            }
+            Some(PdfWhat::Thread {
+                start: flags & 1 != 0,
+                named: flags & 2 != 0,
+                id,
+            })
         }
         _ => None,
     }

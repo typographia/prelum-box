@@ -782,6 +782,9 @@ pub const LOCAL_PAR_TAG: u32 = 0x5041_0001;
 /// Marks a saved box placed by LuaTeX's `\useboxresource`; a backend may
 /// draw it as one reusable form object instead of inline material.
 pub const BOX_RESOURCE_TAG: u32 = 0x424f_5801;
+/// Marks a saved box placed by pdfTeX's `\pdfrefxform`; `\showbox` prints
+/// the form's dimensions as `\pdfrefxform(h+d)xw`.
+pub const PDF_REFXFORM_TAG: u32 = 0x5044_4658;
 
 /// Whether `tag` marks one of the two margin protrusion kerns.
 #[must_use]
