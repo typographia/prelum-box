@@ -58,6 +58,19 @@ impl LiteralMode {
     }
 }
 
+/// A pdfTeX PDF-extension whatsit that carries a directive rather than data.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PdfExtension {
+    InterwordSpaceOn,
+    InterwordSpaceOff,
+    FakeSpace,
+    RunningLinkOff,
+    RunningLinkOn,
+    SnapRefPoint,
+    SnapYComp(i32),
+    EndThread,
+}
+
 /// A decoded internal PDF whatsit.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PdfWhat<'a> {
@@ -71,6 +84,7 @@ pub enum PdfWhat<'a> {
         data: &'a [u8],
     },
     Dest(&'a [u8]),
+    Extension(PdfExtension),
 }
 
 /// Encode `\pdfsave`.
@@ -129,6 +143,28 @@ pub fn dest(descriptor: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Encode one of pdfTeX's extension whatsits (`pdftex.web:35177-35447`).
+#[must_use]
+pub fn extension(extension: PdfExtension) -> Vec<u8> {
+    let mut out = PREFIX.to_vec();
+    out.push(b'E');
+    let kind = match extension {
+        PdfExtension::InterwordSpaceOn => 0,
+        PdfExtension::InterwordSpaceOff => 1,
+        PdfExtension::FakeSpace => 2,
+        PdfExtension::RunningLinkOff => 3,
+        PdfExtension::RunningLinkOn => 4,
+        PdfExtension::SnapRefPoint => 5,
+        PdfExtension::SnapYComp(_) => 6,
+        PdfExtension::EndThread => 7,
+    };
+    out.push(kind);
+    if let PdfExtension::SnapYComp(ratio) = extension {
+        out.extend_from_slice(&ratio.to_le_bytes());
+    }
+    out
+}
+
 /// Decode an internal PDF whatsit, if `bytes` is one.
 #[must_use]
 pub fn decode(bytes: &[u8]) -> Option<PdfWhat<'_>> {
@@ -163,6 +199,24 @@ pub fn decode(bytes: &[u8]) -> Option<PdfWhat<'_>> {
             })
         }
         b'D' => Some(PdfWhat::Dest(rest)),
+        b'E' => {
+            let (&kind, payload) = rest.split_first()?;
+            let extension = match kind {
+                0 if payload.is_empty() => PdfExtension::InterwordSpaceOn,
+                1 if payload.is_empty() => PdfExtension::InterwordSpaceOff,
+                2 if payload.is_empty() => PdfExtension::FakeSpace,
+                3 if payload.is_empty() => PdfExtension::RunningLinkOff,
+                4 if payload.is_empty() => PdfExtension::RunningLinkOn,
+                5 if payload.is_empty() => PdfExtension::SnapRefPoint,
+                6 => {
+                    let bytes: [u8; 4] = payload.try_into().ok()?;
+                    PdfExtension::SnapYComp(i32::from_le_bytes(bytes))
+                }
+                7 if payload.is_empty() => PdfExtension::EndThread,
+                _ => return None,
+            };
+            Some(PdfWhat::Extension(extension))
+        }
         _ => None,
     }
 }
