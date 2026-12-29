@@ -766,6 +766,9 @@ impl Mark {
 /// layout ignores them and the writers never draw them.
 pub const KERN_TAG_EXPLICIT: u32 = 0x4b45_0001;
 pub const KERN_TAG_ACCENT: u32 = 0x4b45_0002;
+/// LuaTeX's `font_kern` and `italic_kern` node subtypes.
+pub const KERN_TAG_FONT: u32 = 0x4b45_0006;
+pub const KERN_TAG_ITALIC: u32 = 0x4b45_0007;
 /// Tags before the pair of nodes that stand for pdfTeX's `margin_kern_node`:
 /// `\kern` with the protrusion amount at a line's left or right margin
 /// (`pdftex.web:3772`, `new_margin_kern`).
@@ -774,6 +777,8 @@ pub const KERN_TAG_RIGHT_MARGIN: u32 = 0x4b45_0005;
 /// Marks the place of a LuaTeX ghost glyph while the paragraph is still
 /// being built; it is stripped before a box is packed.
 pub const GHOST_TAG: u32 = 0x4748_0001;
+/// LuaTeX's `local_paragraph` node at the start of a paragraph list.
+pub const LOCAL_PAR_TAG: u32 = 0x5041_0001;
 /// Marks a saved box placed by LuaTeX's `\useboxresource`; a backend may
 /// draw it as one reusable form object instead of inline material.
 pub const BOX_RESOURCE_TAG: u32 = 0x424f_5801;
@@ -788,7 +793,11 @@ pub const fn is_margin_kern_tag(tag: u32) -> bool {
 /// without one of these immediately before it is TeX's `normal` kern.
 #[must_use]
 pub const fn is_kern_tag(tag: u32) -> bool {
-    tag == KERN_TAG_EXPLICIT || tag == KERN_TAG_ACCENT || is_margin_kern_tag(tag)
+    tag == KERN_TAG_EXPLICIT
+        || tag == KERN_TAG_ACCENT
+        || tag == KERN_TAG_FONT
+        || tag == KERN_TAG_ITALIC
+        || is_margin_kern_tag(tag)
 }
 
 /// The reserved kern-subtype tag immediately before the kern at `index`.
@@ -814,10 +823,13 @@ pub fn is_explicit_kern(list: &[Node], index: usize) -> bool {
 }
 
 /// Whether the node at `index` is a normal (font-program) kern, the only
-/// kern subtype TeX lets a hyphenated word contain.
+/// kern subtype TeX lets a hyphenated word contain.  LuaTeX's shaped font
+/// kerns stay inside a word too: shaping already ran by the time our
+/// paragraph builder sees the word.
 #[must_use]
 pub fn is_normal_kern(list: &[Node], index: usize) -> bool {
-    matches!(list.get(index), Some(Node::Kern(_))) && kern_tag_at(list, index).is_none()
+    matches!(list.get(index), Some(Node::Kern(_)))
+        && matches!(kern_tag_at(list, index), None | Some(KERN_TAG_FONT))
 }
 
 /// One node of a list.

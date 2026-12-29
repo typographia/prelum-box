@@ -70,6 +70,7 @@ pub enum PdfWhat<'a> {
         command: ColorStackCommand,
         data: &'a [u8],
     },
+    Dest(&'a [u8]),
 }
 
 /// Encode `\pdfsave`.
@@ -118,6 +119,16 @@ pub fn colorstack(stack: i32, command: ColorStackCommand, data: &[u8]) -> Vec<u8
     out
 }
 
+/// Encode `\pdfdest` with its already-rendered name and destination
+/// keywords, which is also what `\showbox` prints.
+#[must_use]
+pub fn dest(descriptor: &[u8]) -> Vec<u8> {
+    let mut out = PREFIX.to_vec();
+    out.push(b'D');
+    out.extend_from_slice(descriptor);
+    out
+}
+
 /// Decode an internal PDF whatsit, if `bytes` is one.
 #[must_use]
 pub fn decode(bytes: &[u8]) -> Option<PdfWhat<'_>> {
@@ -151,6 +162,7 @@ pub fn decode(bytes: &[u8]) -> Option<PdfWhat<'_>> {
                 data,
             })
         }
+        b'D' => Some(PdfWhat::Dest(rest)),
         _ => None,
     }
 }
